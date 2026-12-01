@@ -3676,7 +3676,7 @@ var lastInjected = /* @__PURE__ */ new Map();
 var memoryNudged = /* @__PURE__ */ new Set();
 var clips = [];
 var privateMode = false;
-var selPopup = true;
+var selPopup = false;
 var pollTimer = null;
 var pollTicks = 0;
 var injectTimer = null;
@@ -4894,7 +4894,7 @@ async function loadState(ctx) {
   await seedPresets(ctx);
   const settings = s;
   privateMode = Boolean(settings?.private);
-  selPopup = settings?.selPopup !== false;
+  selPopup = settings?.selPopup === true;
 }
 __name(loadState, "loadState");
 function recordVisit(url, title) {
@@ -5321,7 +5321,7 @@ plugin({
           if (sourceUrl) {
             try {
               const result = await ctx.call(
-                "browser.navigate",
+                "browser.openUrl",
                 { url: normalizeUrl(sourceUrl), tabId: cloneId },
                 { timeoutMs: NAVIGATE_TIMEOUT_MS }
               );
@@ -5366,7 +5366,7 @@ plugin({
         loadedHosts.add(hostTabId);
         try {
           const result = await ctx.call(
-            "browser.navigate",
+            "browser.openUrl",
             { url: normalizeUrl(p.url), tabId: engineId },
             { timeoutMs: NAVIGATE_TIMEOUT_MS }
           );
@@ -5419,7 +5419,10 @@ plugin({
         bindHostTab(hostTabId, engineId, sessionId);
         loadedHosts.add(hostTabId);
         const result = await ctx.call(
-          "browser.navigate",
+          // Display navigation: the host loads it without attaching CDP or
+          // injecting helpers, so anti-bot pages (zhipin.com) treat the tab like
+          // a plain browser instead of looping a security check.
+          "browser.openUrl",
           { url: normalizeUrl(params.url), tabId: engineId },
           { timeoutMs: NAVIGATE_TIMEOUT_MS }
         );
@@ -5518,7 +5521,7 @@ plugin({
         b.activeTabId = tab.id;
         if (params.url) {
           const result = await ctx.call(
-            "browser.navigate",
+            "browser.openUrl",
             { url: normalizeUrl(params.url), tabId: tab.id },
             { timeoutMs: NAVIGATE_TIMEOUT_MS }
           );

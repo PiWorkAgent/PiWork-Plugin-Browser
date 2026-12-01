@@ -1223,8 +1223,14 @@ const memoryNudged = new Set<string>();
 let clips: Clip[] = [];
 /** On, navigations are not recorded. Favorites still work — they are explicit. */
 let privateMode = false;
-/** On, the selection popup is injected into pages. */
-let selPopup = true;
+/**
+ * On, the selection popup is injected into pages. Off by default: the
+ * injection runs through `browser.evaluate`, which attaches the CDP debugger
+ * and writes a script into the page — enough for anti-bot checks (zhipin.com)
+ * to loop the page. Users who want the popup opt in; those pages may then
+ * flag again.
+ */
+let selPopup = false;
 
 /** The poll that carries popup clicks back. Runs only while a panel is open. */
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -2857,8 +2863,9 @@ async function loadState(ctx: PluginContext): Promise<void> {
   await seedPresets(ctx);
   const settings = s as { private?: boolean; selPopup?: boolean } | undefined;
   privateMode = Boolean(settings?.private);
-  // On unless the user turned it off — an absent key is a first run, not a "no".
-  selPopup = settings?.selPopup !== false;
+  // Off unless the user turned it on — an absent key is a first run, and the
+  // default must stay clean (see the `selPopup` declaration).
+  selPopup = settings?.selPopup === true;
 }
 
 // ── History recording ────────────────────────────────────────────────────
@@ -3399,7 +3406,7 @@ plugin({
           if (sourceUrl) {
             try {
               const result = await ctx.call<{ url?: string; title?: string }>(
-                'browser.navigate',
+                'browser.openUrl',
                 { url: normalizeUrl(sourceUrl), tabId: cloneId },
                 { timeoutMs: NAVIGATE_TIMEOUT_MS },
               );
@@ -3450,7 +3457,7 @@ plugin({
         loadedHosts.add(hostTabId);
         try {
           const result = await ctx.call<{ url?: string; title?: string }>(
-            'browser.navigate',
+            'browser.openUrl',
             { url: normalizeUrl(p.url), tabId: engineId },
             { timeoutMs: NAVIGATE_TIMEOUT_MS },
           );
@@ -3521,7 +3528,10 @@ plugin({
         bindHostTab(hostTabId, engineId, sessionId);
         loadedHosts.add(hostTabId);
         const result = await ctx.call<{ url?: string; title?: string }>(
-          'browser.navigate',
+          // Display navigation: the host loads it without attaching CDP or
+          // injecting helpers, so anti-bot pages (zhipin.com) treat the tab like
+          // a plain browser instead of looping a security check.
+          'browser.openUrl',
           { url: normalizeUrl(params.url), tabId: engineId },
           { timeoutMs: NAVIGATE_TIMEOUT_MS },
         );
@@ -3626,7 +3636,7 @@ plugin({
         b.activeTabId = tab.id;
         if (params.url) {
           const result = await ctx.call<{ url?: string; title?: string }>(
-            'browser.navigate',
+            'browser.openUrl',
             { url: normalizeUrl(params.url), tabId: tab.id },
             { timeoutMs: NAVIGATE_TIMEOUT_MS },
           );
