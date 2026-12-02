@@ -370,6 +370,35 @@
     #btn-clear:hover { background: hsl(var(--accent, 221 19% 17%)); }
     #btn-clear.armed { color: hsl(0 72% 62%); }
 
+    /* Anti-bot challenge strip. In the document FLOW above #page-slot: the
+       engine view covers that region, so any overlay drawn here would be
+       hidden behind the page. Shrinking the slot is the only visible spot. */
+    #challenge-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: hsl(var(--foreground, 0 0% 9%));
+      background: hsl(var(--accent, 221 19% 17%) / 0.55);
+      border-bottom: 1px solid hsl(var(--border, 217 9% 40%) / 0.5);
+    }
+    #challenge-bar[hidden] { display: none; }
+    #challenge-bar .cb-text { flex: 1; min-width: 0; }
+    #challenge-bar .cb-open {
+      flex: none;
+      border: 1px solid hsl(var(--border, 217 9% 40%) / 0.8);
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      font-size: 12px;
+      padding: 2px 8px;
+      cursor: pointer;
+    }
+    #challenge-bar .cb-open:hover { background: hsl(var(--accent, 221 19% 17%)); }
+    #challenge-bar .cb-open:disabled { opacity: 0.5; cursor: default; }
+
     /* The engine view is positioned exactly over this region by the host
        (piSDK.liveSlot). Keep it empty — anything painted here is covered. */
     #page-slot { flex: 1; min-height: 0; }
@@ -636,6 +665,11 @@
     </div>
   </div>
 
+  <div id="challenge-bar" hidden>
+    <span class="cb-text" id="challenge-text"></span>
+    <button type="button" class="cb-open" id="btn-challenge-open" title="在系统浏览器中打开当前页面。内嵌浏览器里完成的验证只对内嵌浏览器有效。">在系统浏览器打开</button>
+  </div>
+
   <div id="page-slot">
     <div id="page-slot-a"></div>
     <div id="split-gutter" title="拖动调整分屏比例"></div>
@@ -656,6 +690,9 @@
       var btnStar = document.getElementById('btn-star');
       var btnTools = document.getElementById('btn-tools');
       var pageSlot = document.getElementById('page-slot');
+      var challengeBar = document.getElementById('challenge-bar');
+      var challengeText = document.getElementById('challenge-text');
+      var btnChallengeOpen = document.getElementById('btn-challenge-open');
       var newtab = document.getElementById('newtab');
       var ntFavs = document.getElementById('nt-favs');
       var ntEmpty = document.getElementById('nt-empty');
@@ -2407,6 +2444,22 @@
         refreshList();
       });
 
+      // Challenge strip: hand the page to the user's real browser. The host
+      // only opens http(s); an old host answers "unsupported", which is shown
+      // in the strip instead of a button that silently does nothing.
+      btnChallengeOpen.addEventListener('click', function () {
+        btnChallengeOpen.disabled = true;
+        window.piSDK.request('challenge.openExternal').then(function (res) {
+          if (res && res.ok === false) {
+            challengeText.textContent = String(res.error || '无法在系统浏览器打开');
+          }
+        }).catch(function (e) {
+          challengeText.textContent = e && e.message ? e.message : '无法在系统浏览器打开';
+        }).then(function () {
+          btnChallengeOpen.disabled = false;
+        });
+      });
+
       btnStar.addEventListener('click', function () {
         if (!isRecordable(state.url)) return;
         // Read the prior state BEFORE the request: the backend broadcasts
@@ -2570,6 +2623,18 @@
           updateStar();
           syncNewTab();
           if (!omnibox.hidden) refreshList();
+        } else if (msg.event === 'ui.challenge') {
+          // The host detected an anti-bot page natively (response headers /
+          // title). Finishing the check is the user's step — this strip only
+          // tells them where to click and offers a way out.
+          var challengeActive = msg.data.active === true;
+          challengeBar.hidden = !challengeActive;
+          if (challengeActive) {
+            challengeText.textContent =
+              String(msg.data.kind || '') === 'cloudflare-block'
+                ? '本站的安全策略拦截了这次访问。可以刷新重试，或改用系统浏览器打开。'
+                : '本站正在进行安全验证，需要你在页面上完成一次验证（勾选「验证您是真人」等）。通过后页面会自动加载，之后本机一般不再要求验证。';
+          }
         } else if (msg.event === 'ui.imt') {
           renderImt(msg.data);
         } else if (msg.event === 'ui.tabs') {
