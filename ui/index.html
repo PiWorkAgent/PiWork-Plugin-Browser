@@ -1033,7 +1033,7 @@
                 el.draggable = true;
                 el.dataset.tabId = t.id;
                 var label = document.createElement('span');
-                label.textContent = t.title || shortUrl(t.url) || '新标签页';
+                label.textContent = tabLabel(t);
                 el.title = t.url || '';
                 if (t.evicted) label.textContent += ' (重新打开会重载)';
                 el.appendChild(label);
@@ -1086,6 +1086,14 @@
           var s = String(u || '').replace(/^https?:\/\//i, '');
           return s.split('/')[0] + (s.split('/')[1] ? '/' + s.split('/')[1] : '');
         } catch (e) { return String(u || ''); }
+      }
+
+      // The engine reports about:blank as a title until the page settles; the
+      // URL is already real, so it is the useful label in that window.
+      function tabLabel(t) {
+        var title = String((t && t.title) || '');
+        if (title && !/^about:blank/i.test(title)) return title;
+        return shortUrl(t && t.url) || '新标签页';
       }
 
       function esc(s) {

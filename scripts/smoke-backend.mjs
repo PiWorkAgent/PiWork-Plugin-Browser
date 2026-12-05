@@ -205,6 +205,26 @@ function handleFromBackend(msg) {
           smokeTab.url = currentUrl;
           sendToBackend({ type: 'call-result', id: msg.id, result: { url: currentUrl, title: currentTitle } });
           break;
+        // Display navigation (the panel's omnibox) loads without automation.
+        case 'browser.openUrl':
+          currentUrl = msg.params.url;
+          currentTitle = 'Example Domain';
+          smokeTab.url = currentUrl;
+          sendToBackend({ type: 'call-result', id: msg.id, result: { url: currentUrl, title: currentTitle } });
+          break;
+        // Restore validation: activating an unknown tab fails, a live one ok.
+        case 'browser.activateTab':
+          if (msg.params.tabId !== smokeTab.id) {
+            sendToBackend({ type: 'call-result', id: msg.id, error: `no such tab: ${msg.params.tabId}` });
+          } else {
+            sendToBackend({ type: 'call-result', id: msg.id, result: { ok: true } });
+          }
+          break;
+        case 'browser.closeTab':
+        case 'browser.setSplitTabs':
+        case 'browser.reorderTab':
+          sendToBackend({ type: 'call-result', id: msg.id, result: { ok: true } });
+          break;
         case 'browser.getUrl':
           sendToBackend({ type: 'call-result', id: msg.id, result: { url: currentUrl, title: currentTitle } });
           break;
@@ -473,8 +493,8 @@ check(
 
 const navReq = await panelRequest('q1', 'nav.open', { url: 'example.org' });
 check(
-  'panel nav.open reaches browser.navigate and answers ok',
-  calls.some((c) => c.method === 'browser.navigate' && c.params.url === 'https://example.org') &&
+  'panel nav.open reaches browser.openUrl and answers ok',
+  calls.some((c) => c.method === 'browser.openUrl' && c.params.url === 'https://example.org') &&
     navReq?.ok === true && navReq?.result?.url === 'https://example.org',
   JSON.stringify(navReq),
 );
@@ -1525,6 +1545,102 @@ check(
 );
 
 check('every capability call carried a method and params', calls.every((c) => typeof c.method === 'string'));
+
+// ── backend restart: a live engine tab, an empty mirror ──
+// A plugin backend restart does not touch the host's browser engine — engine
+// tabs live on while the new process knows nothing. The host replays the
+// tab's mount; the backend must pull the tab list and keep the persisted
+// { engineTabId, url } restore token instead of clearing it.
+const restartCalls = [];
+const restartEvents = [];
+const RESTORED = {
+  id: 'rt1',
+  url: 'https://restored.example/page',
+  title: 'Restored Page',
+  focused: true,
+};
+let restartListener = null;
+let restartPanelListener = null;
+const restartPanelPort = {
+  postMessage(msg) {
+    restartEvents.push(msg);
+  },
+  on(event, listener) {
+    if (event === 'message') restartPanelListener = listener;
+  },
+  start() {},
+};
+const restartPort = {
+  postMessage(msg) {
+    queueMicrotask(() => handleFromRestarted(msg));
+  },
+  on(_event, listener) {
+    restartListener = listener;
+  },
+};
+function sendToRestarted(msg) {
+  restartListener?.({ data: msg });
+}
+function handleFromRestarted(msg) {
+  switch (msg.type) {
+    case 'ready':
+      sendToRestarted({ type: 'init', pluginId: 'com.pi.browser', apiVersion: 2, dataDir: '/tmp/x2' });
+      break;
+    case 'call': {
+      restartCalls.push(msg);
+      const reply = (result) => sendToRestarted({ type: 'call-result', id: msg.id, result });
+      if (msg.method === 'browser.tabList') reply([{ ...RESTORED }]);
+      else if (msg.method === 'browser.activateTab' && msg.params.tabId !== RESTORED.id) {
+        sendToRestarted({ type: 'call-result', id: msg.id, error: 'no such tab' });
+      } else reply({ ok: true });
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// A cache-busting import is a fresh backend module reading the NEW parentPort;
+// the first instance keeps its captured one.
+process.parentPort = restartPort;
+await import(`${pathToFileURL(join(ROOT, 'dist/main.mjs')).href}?backend-restart`);
+await new Promise((r) => setTimeout(r, 120));
+restartListener?.({ data: { type: 'ui-port' }, ports: [restartPanelPort] });
+restartPanelListener?.({
+  data: {
+    kind: 'event',
+    panelId: 'browser',
+    tabId: 'rhost1',
+    event: 'panel.mounted',
+    data: { tabId: 'rhost1', params: { engineTabId: RESTORED.id, url: RESTORED.url } },
+  },
+});
+await new Promise((r) => setTimeout(r, 120));
+
+const restartedUpdate = restartCalls.find(
+  (c) => c.method === 'panel.updateTab' && c.params.tabId === 'rhost1',
+);
+check(
+  "a restarted backend keeps the restored tab's { engineTabId, url } token",
+  restartedUpdate?.params?.params?.url === RESTORED.url &&
+    restartedUpdate?.params?.params?.engineTabId === RESTORED.id &&
+    restartedUpdate?.params?.replaceParams !== true &&
+    restartedUpdate?.params?.identity === RESTORED.url,
+  JSON.stringify(restartedUpdate),
+);
+check(
+  'a restarted backend pulls the host tab list instead of trusting an empty mirror',
+  restartCalls.some((c) => c.method === 'browser.tabList') &&
+    !restartCalls.some((c) => ['browser.openUrl', 'browser.navigate', 'browser.newTab'].includes(c.method)),
+  restartCalls.map((c) => c.method).join(','),
+);
+check(
+  'the replayed mount repaints the panel with the restored URL',
+  restartEvents.some(
+    (m) => m.kind === 'event' && m.event === 'ui.urlChanged' && m.data?.url === RESTORED.url,
+  ),
+  JSON.stringify(restartEvents.filter((m) => m.kind === 'event')),
+);
 
 console.log(`\n${failures === 0 ? '✓ all checks passed' : `✗ ${failures} check(s) failed`}`);
 process.exit(failures ? 1 : 0);

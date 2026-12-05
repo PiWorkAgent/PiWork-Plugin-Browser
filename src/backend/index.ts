@@ -970,6 +970,18 @@ function hostOfEngine(engineTabId?: string | null): string | undefined {
   return engineTabId ? engineToHost.get(engineTabId) : undefined;
 }
 
+/** The host tab of `sessionId` already showing this document, if any. */
+function hostTabOfIdentity(identity: string, sessionId?: string | null): string | undefined {
+  if (!identity) return undefined;
+  const session = sessionId ?? panelSession;
+  for (const hostTabId of hostToEngine.keys()) {
+    if (sessionOfHost(hostTabId) !== session) continue;
+    const row = rowOfEngine(engineOfHost(hostTabId));
+    if (row?.url && hostIdentity(row.url) === identity) return hostTabId;
+  }
+  return undefined;
+}
+
 /**
  * Surface an engine tab in the host strip. If it already has a host tab,
  * focus THAT tab (params are not a reliable identity here: a favorites tab
@@ -1001,11 +1013,31 @@ async function showEngine(
   // store update (a session stash restore, a background activation) moved the
   // active tab in between.
   pendingHostFocus.set(engineTabId, focus);
+  // The URL travels as the host's stable identity: after a restart the engine
+  // id is gone, but a host tab restored for the same page still carries it, so
+  // opening that page again focuses the restored tab instead of adding a twin.
+  const row = rowOfEngine(engineTabId);
+  const identity = row?.url && !/^about:blank/i.test(row.url) ? hostIdentity(row.url) : '';
+  // The host dedupes by identity, so opening the same URL would focus the
+  // existing tab and leave THIS engine tab without a view. Dispose the twin
+  // and focus the tab already showing the document.
+  const ownerOfDocument = hostTab ? undefined : hostTabOfIdentity(identity, sessionId ?? panelSession);
+  if (ownerOfDocument) {
+    await ctx.call('browser.closeTab', { tabId: engineTabId }).catch(() => {});
+    for (const bucket of tabBuckets.values()) {
+      bucket.tabs = bucket.tabs.filter((t) => t.id !== engineTabId);
+    }
+    await ctx
+      .call('panel.focusTab', { panelId: 'browser', tabId: ownerOfDocument, focus })
+      .catch(() => {});
+    return;
+  }
   await ctx
     .call('panel.open', {
       panelId: 'browser',
       focus,
       params: { engineTabId },
+      ...(identity ? { identity } : {}),
     })
     .catch(() => {});
 }
@@ -1024,11 +1056,13 @@ function rowOfEngine(engineTabId?: string | null): MirrorTab | undefined {
 }
 
 /**
- * Push the host tab's label/params. A tab showing a page is "loaded"
- * (`{ engineTabId }` — stable across navigation, so the host's same-tab
- * dedupe keeps working); a favorites tab has no params, which is what lets
- * `panel.open` reuse it. Title is the page title, or '' to fall back to the
- * panel title for favorites.
+ * Push the host tab's label/restore state. A tab showing a page is "loaded"
+ * and carries `{ engineTabId, url }` — the engine id for the live handle, the
+ * URL for restore after a restart — plus the URL as the host's stable
+ * `identity`, which is what lets `panel.open` surface THIS tab instead of a
+ * duplicate. A favorites tab carries no document, so its restore state is
+ * cleared explicitly (`replaceParams`); `title: null` lets the host fall back
+ * to the panel title.
  */
 function syncHostTab(ctx: PluginContext, hostTabId: string): void {
   const engineId = engineOfHost(hostTabId);
@@ -1038,16 +1072,30 @@ function syncHostTab(ctx: PluginContext, hostTabId: string): void {
   // not a visit and not a label ("about:blank" as a tab title reads broken).
   const blank = !rawUrl || /^about:blank/i.test(rawUrl);
   const url = blank ? '' : rawUrl;
-  const title = blank ? '' : (row?.title ?? '');
+  // A title that still says about:blank belongs to a page the engine has not
+  // reported a title for yet; it is not a label a user should see.
+  const rawTitle = row?.title ?? '';
+  const title = blank || /^about:blank/i.test(rawTitle) ? '' : rawTitle;
   // A page tab stays "loaded" even before its URL/title mirror arrives; only
-  // a favorites tab (never opened for a page) carries empty params.
-  const loaded = !!engineId && !blank && (loadedHosts.has(hostTabId) || !!url);
+  // a favorites tab (never opened for a page) carries empty params. Gating on
+  // `!blank` alone would let a fresh backend — whose mirror is empty until it
+  // pulls the host's tab list — mistake every restored tab for a favorites
+  // tab and clear the very `{ engineTabId, url }` it was asked to restore.
+  const loaded = !!engineId && (loadedHosts.has(hostTabId) || !blank);
+  // Favorites: clear the identity. A loaded page whose URL has not been
+  // mirrored yet has no NEW identity to report — leave the stored one alone.
+  const identity = !loaded ? null : blank ? undefined : hostIdentity(url);
   void ctx
     .call('panel.updateTab', {
       panelId: 'browser',
       tabId: hostTabId,
-      title: title || '',
-      params: loaded ? { engineTabId: engineId } : {},
+      // null = "clear, fall back to the panel title"; '' would be ignored.
+      title: title || null,
+      params: loaded ? { engineTabId: engineId, ...(url ? { url } : {}) } : {},
+      // Params merge by default. A tab that became favorites must drop the
+      // old page's restore token, so clearing is the one explicit replace.
+      ...(loaded ? {} : { replaceParams: true }),
+      ...(identity === undefined ? {} : { identity }),
     })
     .catch(() => {});
 }
@@ -1059,7 +1107,10 @@ function pushHostState(ctx: PluginContext, hostTabId: string): void {
   const rawUrl = row?.url ?? '';
   const blank = !rawUrl || /^about:blank/i.test(rawUrl);
   const url = blank ? '' : rawUrl;
-  const title = blank ? '' : (row?.title ?? '');
+  // A title that still says about:blank belongs to a page the engine has not
+  // reported a title for yet; it is not a label a user should see.
+  const rawTitle = row?.title ?? '';
+  const title = blank || /^about:blank/i.test(rawTitle) ? '' : rawTitle;
   const b = bucketFor(bucketKey(sessionOfHost(hostTabId)));
   ctx.send(
     'browser',
@@ -1087,6 +1138,20 @@ function pushHostState(ctx: PluginContext, hostTabId: string): void {
     },
     hostTabId,
   );
+}
+
+/**
+ * Repaint every bound host tab of one conversation (or of all of them). Every
+ * pane draws the SAME conversation mirror, so a row change — a navigation, a
+ * settled title, a new sibling tab — has to reach every pane. Pushing only to
+ * the pane whose engine fired the event leaves the others showing the labels
+ * they booted with (the restored-tabs "about:blank × about:blank" strip).
+ */
+function pushHostTabs(ctx: PluginContext, key?: string): void {
+  for (const hostTabId of hostToEngine.keys()) {
+    if (key != null && bucketKey(sessionOfHost(hostTabId)) !== key) continue;
+    pushHostState(ctx, hostTabId);
+  }
 }
 
 /**
@@ -1143,7 +1208,9 @@ async function syncBucketFor(ctx: PluginContext, key: string): Promise<void> {
   } catch {
     /* host without tab support (old build) — keep whatever we mirror */
   }
-  pushTabs(ctx);
+  // Repaint every pane of that conversation (each draws the same mirror).
+  if (hostToEngine.size) pushHostTabs(ctx, key);
+  else pushTabs(ctx);
 }
 
 /**
@@ -1250,7 +1317,7 @@ let pendingNote: { kind: string; at: number; hinted?: boolean } | null = null;
  * jump to a `#section` would land in the history as its own visit.
  */
 let lastRecordedKey = '';
-let titleTimer: ReturnType<typeof setTimeout> | null = null;
+const titleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /**
  * Resolves once storage has been read. Every mutation awaits it: a navigation
@@ -1379,6 +1446,17 @@ function normalizeUrl(input: unknown): string {
  */
 function urlKey(url: string): string {
   return String(url).split('#')[0];
+}
+
+/**
+ * Stable document identity for a host tab — the canonical URL, without the
+ * hash or a trailing slash. The host dedupes `panel.open` on this, so opening
+ * `https://x.com/` twice focuses one tab even across a restart, when the
+ * volatile engine tab id has changed. Empty for "no document".
+ */
+function hostIdentity(url: string): string {
+  const key = urlKey(url);
+  return key.length > 1 ? key.replace(/\/+$/, '') : '';
 }
 
 /** Only real web pages are recorded — about:blank and in-app pages are not "somewhere". */
@@ -2941,11 +3019,19 @@ function broadcast(ctx: PluginContext, event: string, data?: unknown): void {
  * fires several urlChanged events and only the last one's title matters.
  */
 function scheduleTitleRefresh(ctx: PluginContext, tabId?: string): void {
-  if (titleTimer) clearTimeout(titleTimer);
-  titleTimer = setTimeout(() => {
-    titleTimer = null;
-    void refreshTitle(ctx, tabId);
-  }, TITLE_REFRESH_MS);
+  // Per tab, not one global timer: restoring two tabs navigates them
+  // concurrently, and a shared timer lets the second navigation cancel the
+  // first tab's refresh — which then keeps "about:blank" as its title forever.
+  const key = tabId ?? '';
+  const pending = titleTimers.get(key);
+  if (pending) clearTimeout(pending);
+  titleTimers.set(
+    key,
+    setTimeout(() => {
+      titleTimers.delete(key);
+      void refreshTitle(ctx, tabId);
+    }, TITLE_REFRESH_MS),
+  );
 }
 
 async function refreshTitle(ctx: PluginContext, tabId?: string): Promise<void> {
@@ -2960,7 +3046,9 @@ async function refreshTitle(ctx: PluginContext, tabId?: string): Promise<void> {
   }
   const url = String(state?.url ?? '');
   const title = String(state?.title ?? '');
-  if (!url || !title || /^about:blank/i.test(url)) return;
+  // about:blank as a TITLE means the engine has not reported the page's own
+  // yet — writing it into the row would put "about:blank" on the strip.
+  if (!url || !title || /^about:blank/i.test(url) || /^about:blank/i.test(title)) return;
 
   // Fill the mirror row (the strip) as well as the history entry.
   for (const b of tabBuckets.values()) {
@@ -2972,13 +3060,13 @@ async function refreshTitle(ctx: PluginContext, tabId?: string): Promise<void> {
     entry.title = title;
     void save(ctx, HISTORY_KEY, history, 'history');
   }
-  // The panel drew itself at did-navigate, when there was no title yet.
+  // The panel drew itself at did-navigate, when there was no title yet. The
+  // strip lives on every pane, so repaint all of this conversation's panes —
+  // the tab that navigated is not necessarily the one on screen.
   const hostTab = hostOfEngine(tabId);
-  if (hostTab && sessionOfHost(hostTab) === panelSession) {
+  if (hostTab) {
     syncHostTab(ctx, hostTab);
-    if (hostTab === activeHostTab && urlKey(url) === urlKey(lastUrl)) {
-      pushUrl(ctx, url, title, hostTab);
-    }
+    pushHostTabs(ctx, bucketKey(sessionOfHost(hostTab)));
     return;
   }
   if (urlKey(url) === urlKey(lastUrl)) pushUrl(ctx, url, title);
@@ -3370,22 +3458,31 @@ plugin({
     let engineId = String(p.engineTabId ?? engineOfHost(hostTabId) ?? '');
 
     // A restored host tab can name an engine tab that no longer exists after
-    // a restart. Validate, then fall back to a fresh tab (the host tab's
-    // params carry no URL, so there is nothing else to recover).
+    // a restart: engine ids are process-scoped. Validate by ACTIVATING the tab
+    // — `browser.getUrl` answers `about:blank` for an unknown id instead of
+    // failing, so it cannot tell a dead handle from an empty tab. A fresh
+    // engine tab is created and `p.url` reloads the page below.
+    let engineRecreated = false;
     if (engineId) {
       try {
-        await ctx.call('browser.getUrl', { tabId: engineId });
+        await ctx.call('browser.activateTab', { sessionId: key, tabId: engineId });
       } catch {
-        // The engine tab did not survive a restart: this host tab can only
-        // come back as a favorites tab, and empty params are what let `+`
-        // reuse it. `p.url` (when present) re-loads the page below.
+        // The engine tab did not survive a restart.
         engineId = '';
+        engineRecreated = true;
         loadedHosts.delete(hostTabId);
       }
     }
     if (!engineId) {
       const created = await ctx.call<{ tabId?: string }>('browser.newTab', { sessionId: key });
       engineId = String(created?.tabId ?? '');
+      engineRecreated = true;
+    } else if (!rowOfEngine(engineId)?.url) {
+      // The engine tab outlived a backend restart, but this process's mirror
+      // is empty. Pull the session list once so the restored tab keeps its
+      // URL/title (and its host params) instead of looking like a blank page;
+      // the bind step below re-adds the row if the pull missed it.
+      await syncBucketFor(ctx, key);
     }
 
     // "Split right" duplicates the source host tab, including its
@@ -3453,7 +3550,12 @@ plugin({
       } catch {
         /* engine not up yet */
       }
-      if (p.url) {
+      // Reload the persisted page ONLY when the live engine tab had to be
+      // recreated. Re-mounting an existing tab (a session switch re-fires the
+      // mount report) must not yank it back to the URL captured earlier —
+      // the engine is the authority on where the tab is now, and reloading
+      // would lose the user's navigation.
+      if (p.url && engineRecreated) {
         loadedHosts.add(hostTabId);
         try {
           const result = await ctx.call<{ url?: string; title?: string }>(
@@ -3472,6 +3574,8 @@ plugin({
 
     syncHostTab(ctx, hostTabId);
     pushHostState(ctx, hostTabId);
+    // A sibling pane's strip just gained this mount's row; repaint it too.
+    pushHostTabs(ctx, key);
     scheduleInject(ctx);
   },
 
@@ -3642,8 +3746,10 @@ plugin({
           );
           tab.url = result?.url ?? '';
         }
-        // The internal strip is gone; a new engine tab becomes a NEW host
-        // tab. The page asks for one only if an old cached page still does.
+        // An explicit "+" asks for ANOTHER tab, even of a page already on
+        // screen: no identity here, or the host would dedupe onto the existing
+        // tab and leave this engine without a view. Its identity is recorded
+        // (and persisted) once the page reports its URL.
         await ctx.call('panel.open', {
           panelId: 'browser',
           focus: true,
@@ -3655,11 +3761,21 @@ plugin({
         const tabId = String(params.tabId ?? '');
         if (!tabId) throw new Error('tabs.activate: missing tabId');
         await ctx.call('browser.activateTab', { sessionId: key, tabId });
-        await ctx.call('panel.open', {
-          panelId: 'browser',
-          focus: true,
-          params: { engineTabId: tabId },
-        });
+        // Switching to a known tab must focus THAT tab. Going through
+        // `panel.open` with the document identity would dedupe onto another
+        // tab showing the same URL — the wrong one.
+        const boundHost = hostOfEngine(tabId);
+        if (boundHost) {
+          await ctx
+            .call('panel.focusTab', { panelId: 'browser', tabId: boundHost, focus: true })
+            .catch(() => {});
+        } else {
+          await ctx.call('panel.open', {
+            panelId: 'browser',
+            focus: true,
+            params: { engineTabId: tabId },
+          });
+        }
         return { ok: true };
       }
       case 'tabs.close': {
@@ -3676,6 +3792,7 @@ plugin({
         if (b.activeTabId === tabId) {
           b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
         }
+        pushHostTabs(ctx, key);
         return { ok: true };
       }
 
@@ -4301,6 +4418,9 @@ plugin({
       }
       const eventSession = (d as { sessionId?: string }).sessionId ?? panelSession;
       if (!hostOfEngine(tabId) && eventSession === panelSession) {
+        // A popup is a new browsing context (window.open); give it its own
+        // host tab. Passing the URL as identity would dedupe onto a tab that
+        // already shows that document and orphan this engine.
         await ctx
           .call('panel.open', {
             panelId: 'browser',
@@ -4339,9 +4459,10 @@ plugin({
         }
       }
       const hostTab = hostOfEngine(tabId);
-      if (hostTab && sessionOfHost(hostTab) === panelSession) {
+      if (hostTab) {
         syncHostTab(ctx, hostTab);
-        if (hostTab === activeHostTab) pushHostState(ctx, hostTab);
+        pushHostTabs(ctx, bucketKey(sessionOfHost(hostTab)));
+        if (hostTab === activeHostTab) lastUrl = '';
       }
       return;
     }
@@ -4357,12 +4478,12 @@ plugin({
       }
     }
     const hostTab = hostOfEngine(tabId);
-    if (hostTab && sessionOfHost(hostTab) === panelSession) {
+    if (hostTab) {
       syncHostTab(ctx, hostTab);
-      if (hostTab === activeHostTab) {
-        lastUrl = url;
-        pushUrl(ctx, url, undefined, hostTab);
-      }
+      if (hostTab === activeHostTab) lastUrl = url;
+      // Every pane draws the conversation's strip, so every pane gets the new
+      // row — each with its OWN engine, which pushHostState reads per host.
+      pushHostTabs(ctx, bucketKey(sessionOfHost(hostTab)));
       scheduleTitleRefresh(ctx, tabId);
       scheduleInject(ctx);
       return;
@@ -4378,6 +4499,8 @@ plugin({
     if (event !== 'panel.closed') return;
     const hostTabId = String((data as { tabId?: string })?.tabId ?? meta?.tabId ?? '');
     if (!hostTabId) return;
+    // Read the session before unbind (it drops the host tab's records).
+    const key = bucketKey(sessionOfHost(hostTabId));
     const engineId = hostOfEngine(hostTabId);
     unbindHostTab(hostTabId);
     if (!engineId) return;
@@ -4388,6 +4511,8 @@ plugin({
         b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
       }
     }
+    // The surviving panes must drop the closed tab from their strips.
+    pushHostTabs(ctx, key);
   },
 
   async onTool(name, params, ctx, call) {
@@ -4572,8 +4697,35 @@ plugin({
 
       case 'browser_tab_open': {
         const url = params.url ? normalizeUrl(params.url) : undefined;
+        const sessionKeyValue = bucketKey(sessionKey);
+        const b = bucketFor(sessionKeyValue);
+
+        // Opening a URL that is already open should surface that tab, not
+        // create a duplicate. This is what a person expects from "open X" and
+        // it keeps repeated scheduled runs from piling up identical tabs.
+        if (url) {
+          const want = hostIdentity(url);
+          const existing = want
+            ? b.tabs.find((tab) => tab.url && hostIdentity(tab.url) === want)
+            : undefined;
+          if (existing) {
+            try {
+              await ctx.call('browser.activateTab', {
+                sessionId: sessionKeyValue,
+                tabId: existing.id,
+              });
+              b.activeTabId = existing.id;
+              await showEngine(ctx, existing.id, true, sessionKey ?? panelSession);
+              return `已切换到已打开的标签页 [${existing.id}]${existing.url ? ` — ${existing.url}` : ''}`;
+            } catch {
+              // The mirror row outlived its engine tab; fall through and open
+              // a fresh one rather than leaving the user on a dead tab.
+            }
+          }
+        }
+
         const created = await ctx.call<{ tabId?: string; url?: string }>('browser.newTab', {
-          sessionId: bucketKey(sessionKey),
+          sessionId: sessionKeyValue,
           url,
           activate: params.activate !== false,
         });
@@ -4582,7 +4734,6 @@ plugin({
           url: created?.url ?? url ?? '',
           title: '',
         };
-        const b = bucketFor(bucketKey(sessionKey));
         b.tabs.push(tab);
         b.activeTabId = tab.id;
         await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
@@ -4609,12 +4760,14 @@ plugin({
           await ctx.call('panel.close', { panelId: 'browser', tabId: hostTab }).catch(() => {});
         }
         await ctx.call('browser.closeTab', { tabId });
-        const b = bucketFor(bucketKey(sessionKey));
+        const closeKey = bucketKey(sessionKey);
+        const b = bucketFor(closeKey);
         b.tabs = b.tabs.filter((t) => t.id !== tabId);
         if (b.activeTabId === tabId) {
           b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
         }
-        pushTabs(ctx);
+        if (hostToEngine.size) pushHostTabs(ctx, closeKey);
+        else pushTabs(ctx);
         return `已关闭标签页 [${tabId}]`;
       }
 

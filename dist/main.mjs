@@ -3491,6 +3491,17 @@ function hostOfEngine(engineTabId) {
   return engineTabId ? engineToHost.get(engineTabId) : void 0;
 }
 __name(hostOfEngine, "hostOfEngine");
+function hostTabOfIdentity(identity, sessionId) {
+  if (!identity) return void 0;
+  const session = sessionId ?? panelSession;
+  for (const hostTabId of hostToEngine.keys()) {
+    if (sessionOfHost(hostTabId) !== session) continue;
+    const row = rowOfEngine(engineOfHost(hostTabId));
+    if (row?.url && hostIdentity(row.url) === identity) return hostTabId;
+  }
+  return void 0;
+}
+__name(hostTabOfIdentity, "hostTabOfIdentity");
 async function showEngine(ctx, engineTabId, focus, sessionId) {
   if (!engineTabId) return;
   const hostTab = hostOfEngine(engineTabId);
@@ -3501,10 +3512,24 @@ async function showEngine(ctx, engineTabId, focus, sessionId) {
     return;
   }
   pendingHostFocus.set(engineTabId, focus);
+  const row = rowOfEngine(engineTabId);
+  const identity = row?.url && !/^about:blank/i.test(row.url) ? hostIdentity(row.url) : "";
+  const ownerOfDocument = hostTab ? void 0 : hostTabOfIdentity(identity, sessionId ?? panelSession);
+  if (ownerOfDocument) {
+    await ctx.call("browser.closeTab", { tabId: engineTabId }).catch(() => {
+    });
+    for (const bucket of tabBuckets.values()) {
+      bucket.tabs = bucket.tabs.filter((t) => t.id !== engineTabId);
+    }
+    await ctx.call("panel.focusTab", { panelId: "browser", tabId: ownerOfDocument, focus }).catch(() => {
+    });
+    return;
+  }
   await ctx.call("panel.open", {
     panelId: "browser",
     focus,
-    params: { engineTabId }
+    params: { engineTabId },
+    ...identity ? { identity } : {}
   }).catch(() => {
   });
 }
@@ -3528,13 +3553,20 @@ function syncHostTab(ctx, hostTabId) {
   const rawUrl = row?.url ?? "";
   const blank = !rawUrl || /^about:blank/i.test(rawUrl);
   const url = blank ? "" : rawUrl;
-  const title = blank ? "" : row?.title ?? "";
-  const loaded = !!engineId && !blank && (loadedHosts.has(hostTabId) || !!url);
+  const rawTitle = row?.title ?? "";
+  const title = blank || /^about:blank/i.test(rawTitle) ? "" : rawTitle;
+  const loaded = !!engineId && (loadedHosts.has(hostTabId) || !blank);
+  const identity = !loaded ? null : blank ? void 0 : hostIdentity(url);
   void ctx.call("panel.updateTab", {
     panelId: "browser",
     tabId: hostTabId,
-    title: title || "",
-    params: loaded ? { engineTabId: engineId } : {}
+    // null = "clear, fall back to the panel title"; '' would be ignored.
+    title: title || null,
+    params: loaded ? { engineTabId: engineId, ...url ? { url } : {} } : {},
+    // Params merge by default. A tab that became favorites must drop the
+    // old page's restore token, so clearing is the one explicit replace.
+    ...loaded ? {} : { replaceParams: true },
+    ...identity === void 0 ? {} : { identity }
   }).catch(() => {
   });
 }
@@ -3545,7 +3577,8 @@ function pushHostState(ctx, hostTabId) {
   const rawUrl = row?.url ?? "";
   const blank = !rawUrl || /^about:blank/i.test(rawUrl);
   const url = blank ? "" : rawUrl;
-  const title = blank ? "" : row?.title ?? "";
+  const rawTitle = row?.title ?? "";
+  const title = blank || /^about:blank/i.test(rawTitle) ? "" : rawTitle;
   const b = bucketFor(bucketKey(sessionOfHost(hostTabId)));
   ctx.send(
     "browser",
@@ -3575,6 +3608,13 @@ function pushHostState(ctx, hostTabId) {
   );
 }
 __name(pushHostState, "pushHostState");
+function pushHostTabs(ctx, key) {
+  for (const hostTabId of hostToEngine.keys()) {
+    if (key != null && bucketKey(sessionOfHost(hostTabId)) !== key) continue;
+    pushHostState(ctx, hostTabId);
+  }
+}
+__name(pushHostTabs, "pushHostTabs");
 function targetTabId(sessionKey, explicit) {
   if (typeof explicit === "string" && explicit) return explicit;
   return bucketFor(bucketKey(sessionKey)).activeTabId ?? void 0;
@@ -3615,7 +3655,8 @@ async function syncBucketFor(ctx, key) {
     }
   } catch {
   }
-  pushTabs(ctx);
+  if (hostToEngine.size) pushHostTabs(ctx, key);
+  else pushTabs(ctx);
 }
 __name(syncBucketFor, "syncBucketFor");
 async function syncBucket(ctx) {
@@ -3682,7 +3723,7 @@ var pollTicks = 0;
 var injectTimer = null;
 var pendingNote = null;
 var lastRecordedKey = "";
-var titleTimer = null;
+var titleTimers = /* @__PURE__ */ new Map();
 var loadPromise = null;
 function ensureLoaded(ctx) {
   if (!loadPromise) loadPromise = loadState(ctx);
@@ -3775,6 +3816,11 @@ function urlKey(url) {
   return String(url).split("#")[0];
 }
 __name(urlKey, "urlKey");
+function hostIdentity(url) {
+  const key = urlKey(url);
+  return key.length > 1 ? key.replace(/\/+$/, "") : "";
+}
+__name(hostIdentity, "hostIdentity");
 function isRecordable(url) {
   return /^https?:\/\//i.test(url);
 }
@@ -4949,11 +4995,16 @@ function broadcast(ctx, event, data) {
 }
 __name(broadcast, "broadcast");
 function scheduleTitleRefresh(ctx, tabId) {
-  if (titleTimer) clearTimeout(titleTimer);
-  titleTimer = setTimeout(() => {
-    titleTimer = null;
-    void refreshTitle(ctx, tabId);
-  }, TITLE_REFRESH_MS);
+  const key = tabId ?? "";
+  const pending = titleTimers.get(key);
+  if (pending) clearTimeout(pending);
+  titleTimers.set(
+    key,
+    setTimeout(() => {
+      titleTimers.delete(key);
+      void refreshTitle(ctx, tabId);
+    }, TITLE_REFRESH_MS)
+  );
 }
 __name(scheduleTitleRefresh, "scheduleTitleRefresh");
 async function refreshTitle(ctx, tabId) {
@@ -4968,7 +5019,7 @@ async function refreshTitle(ctx, tabId) {
   }
   const url = String(state?.url ?? "");
   const title = String(state?.title ?? "");
-  if (!url || !title || /^about:blank/i.test(url)) return;
+  if (!url || !title || /^about:blank/i.test(url) || /^about:blank/i.test(title)) return;
   for (const b of tabBuckets.values()) {
     const row = b.tabs.find((t) => t.id === tabId);
     if (row) row.title = title;
@@ -4979,11 +5030,9 @@ async function refreshTitle(ctx, tabId) {
     void save(ctx, HISTORY_KEY, history, "history");
   }
   const hostTab = hostOfEngine(tabId);
-  if (hostTab && sessionOfHost(hostTab) === panelSession) {
+  if (hostTab) {
     syncHostTab(ctx, hostTab);
-    if (hostTab === activeHostTab && urlKey(url) === urlKey(lastUrl)) {
-      pushUrl(ctx, url, title, hostTab);
-    }
+    pushHostTabs(ctx, bucketKey(sessionOfHost(hostTab)));
     return;
   }
   if (urlKey(url) === urlKey(lastUrl)) pushUrl(ctx, url, title);
@@ -5295,17 +5344,22 @@ plugin({
     if (p.engineTabId || p.url || wasLoaded) loadedHosts.add(hostTabId);
     else loadedHosts.delete(hostTabId);
     let engineId = String(p.engineTabId ?? engineOfHost(hostTabId) ?? "");
+    let engineRecreated = false;
     if (engineId) {
       try {
-        await ctx.call("browser.getUrl", { tabId: engineId });
+        await ctx.call("browser.activateTab", { sessionId: key, tabId: engineId });
       } catch {
         engineId = "";
+        engineRecreated = true;
         loadedHosts.delete(hostTabId);
       }
     }
     if (!engineId) {
       const created = await ctx.call("browser.newTab", { sessionId: key });
       engineId = String(created?.tabId ?? "");
+      engineRecreated = true;
+    } else if (!rowOfEngine(engineId)?.url) {
+      await syncBucketFor(ctx, key);
     }
     if (engineId) {
       const owner = hostOfEngine(engineId);
@@ -5362,7 +5416,7 @@ plugin({
         await ctx.call("browser.activateTab", { sessionId: key, tabId: engineId });
       } catch {
       }
-      if (p.url) {
+      if (p.url && engineRecreated) {
         loadedHosts.add(hostTabId);
         try {
           const result = await ctx.call(
@@ -5379,6 +5433,7 @@ plugin({
     }
     syncHostTab(ctx, hostTabId);
     pushHostState(ctx, hostTabId);
+    pushHostTabs(ctx, key);
     scheduleInject(ctx);
   },
   async onPanelActivated(panelId, _params, ctx, meta) {
@@ -5538,11 +5593,17 @@ plugin({
         const tabId = String(params.tabId ?? "");
         if (!tabId) throw new Error("tabs.activate: missing tabId");
         await ctx.call("browser.activateTab", { sessionId: key, tabId });
-        await ctx.call("panel.open", {
-          panelId: "browser",
-          focus: true,
-          params: { engineTabId: tabId }
-        });
+        const boundHost = hostOfEngine(tabId);
+        if (boundHost) {
+          await ctx.call("panel.focusTab", { panelId: "browser", tabId: boundHost, focus: true }).catch(() => {
+          });
+        } else {
+          await ctx.call("panel.open", {
+            panelId: "browser",
+            focus: true,
+            params: { engineTabId: tabId }
+          });
+        }
         return { ok: true };
       }
       case "tabs.close": {
@@ -5560,6 +5621,7 @@ plugin({
         if (b.activeTabId === tabId) {
           b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
         }
+        pushHostTabs(ctx, key);
         return { ok: true };
       }
       // Pure strip-order change: no focus, no view moves. The HOST registry is
@@ -6146,9 +6208,10 @@ plugin({
         }
       }
       const hostTab2 = hostOfEngine(tabId);
-      if (hostTab2 && sessionOfHost(hostTab2) === panelSession) {
+      if (hostTab2) {
         syncHostTab(ctx, hostTab2);
-        if (hostTab2 === activeHostTab) pushHostState(ctx, hostTab2);
+        pushHostTabs(ctx, bucketKey(sessionOfHost(hostTab2)));
+        if (hostTab2 === activeHostTab) lastUrl = "";
       }
       return;
     }
@@ -6161,12 +6224,10 @@ plugin({
       }
     }
     const hostTab = hostOfEngine(tabId);
-    if (hostTab && sessionOfHost(hostTab) === panelSession) {
+    if (hostTab) {
       syncHostTab(ctx, hostTab);
-      if (hostTab === activeHostTab) {
-        lastUrl = url;
-        pushUrl(ctx, url, void 0, hostTab);
-      }
+      if (hostTab === activeHostTab) lastUrl = url;
+      pushHostTabs(ctx, bucketKey(sessionOfHost(hostTab)));
       scheduleTitleRefresh(ctx, tabId);
       scheduleInject(ctx);
       return;
@@ -6179,6 +6240,7 @@ plugin({
     if (event !== "panel.closed") return;
     const hostTabId = String(data?.tabId ?? meta?.tabId ?? "");
     if (!hostTabId) return;
+    const key = bucketKey(sessionOfHost(hostTabId));
     const engineId = hostOfEngine(hostTabId);
     unbindHostTab(hostTabId);
     if (!engineId) return;
@@ -6190,6 +6252,7 @@ plugin({
         b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
       }
     }
+    pushHostTabs(ctx, key);
   },
   async onTool(name, params, ctx, call) {
     await ensureLoaded(ctx);
@@ -6298,8 +6361,26 @@ plugin({
       }
       case "browser_tab_open": {
         const url = params.url ? normalizeUrl(params.url) : void 0;
+        const sessionKeyValue = bucketKey(sessionKey);
+        const b = bucketFor(sessionKeyValue);
+        if (url) {
+          const want = hostIdentity(url);
+          const existing = want ? b.tabs.find((tab2) => tab2.url && hostIdentity(tab2.url) === want) : void 0;
+          if (existing) {
+            try {
+              await ctx.call("browser.activateTab", {
+                sessionId: sessionKeyValue,
+                tabId: existing.id
+              });
+              b.activeTabId = existing.id;
+              await showEngine(ctx, existing.id, true, sessionKey ?? panelSession);
+              return `\u5DF2\u5207\u6362\u5230\u5DF2\u6253\u5F00\u7684\u6807\u7B7E\u9875 [${existing.id}]${existing.url ? ` \u2014 ${existing.url}` : ""}`;
+            } catch {
+            }
+          }
+        }
         const created = await ctx.call("browser.newTab", {
-          sessionId: bucketKey(sessionKey),
+          sessionId: sessionKeyValue,
           url,
           activate: params.activate !== false
         });
@@ -6308,7 +6389,6 @@ plugin({
           url: created?.url ?? url ?? "",
           title: ""
         };
-        const b = bucketFor(bucketKey(sessionKey));
         b.tabs.push(tab);
         b.activeTabId = tab.id;
         await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
@@ -6334,12 +6414,14 @@ plugin({
           });
         }
         await ctx.call("browser.closeTab", { tabId });
-        const b = bucketFor(bucketKey(sessionKey));
+        const closeKey = bucketKey(sessionKey);
+        const b = bucketFor(closeKey);
         b.tabs = b.tabs.filter((t) => t.id !== tabId);
         if (b.activeTabId === tabId) {
           b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
         }
-        pushTabs(ctx);
+        if (hostToEngine.size) pushHostTabs(ctx, closeKey);
+        else pushTabs(ctx);
         return `\u5DF2\u5173\u95ED\u6807\u7B7E\u9875 [${tabId}]`;
       }
       case "browser_get_state": {
