@@ -4315,6 +4315,15 @@ plugin({
           );
         return { sites, workflows, generatedAt: Date.now() };
       }
+      /**
+       * Open the memory-center panel. It is declared `hidden` in the manifest,
+       * so it is not a rail entry of its own — the browser panel's site-tools
+       * dropdown (and the new-tab page) are the way in.
+       */
+      case 'memory.openCenter': {
+        await ctx.call('panel.open', { panelId: 'memory', focus: true });
+        return { ok: true };
+      }
       // ── Collections: deterministic reads ──
       case 'collections.list': {
         const url = String(params.url ?? lastUrl ?? '');
@@ -4385,7 +4394,8 @@ plugin({
             `siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, ` +
             `siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, ` +
             `workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, ` +
-            `collections.list, collections.run, collections.remove, memory.overview)`,
+            `collections.list, collections.run, collections.remove, memory.overview, ` +
+            `memory.openCenter)`,
         );
     }
   },

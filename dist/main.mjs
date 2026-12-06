@@ -6091,6 +6091,15 @@ plugin({
         );
         return { sites, workflows, generatedAt: Date.now() };
       }
+      /**
+       * Open the memory-center panel. It is declared `hidden` in the manifest,
+       * so it is not a rail entry of its own — the browser panel's site-tools
+       * dropdown (and the new-tab page) are the way in.
+       */
+      case "memory.openCenter": {
+        await ctx.call("panel.open", { panelId: "memory", focus: true });
+        return { ok: true };
+      }
       // ── Collections: deterministic reads ──
       case "collections.list": {
         const url = String(params.url ?? lastUrl ?? "");
@@ -6145,7 +6154,7 @@ plugin({
       }
       default:
         throw new Error(
-          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, tabs.new, tabs.activate, tabs.close, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview)`
+          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, tabs.new, tabs.activate, tabs.close, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter)`
         );
     }
   },

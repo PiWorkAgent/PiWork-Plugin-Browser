@@ -231,6 +231,43 @@
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .row-side { flex: none; font-size: 11px; color: hsl(var(--muted-foreground, 217 9% 59%)); }
+    /* The cross-site overview is a navigation entry, not a row of the list:
+       separate class so it stays out of the keyboard-highlight indexing. */
+    .mem-center {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 5px 12px;
+      margin-top: 4px;
+      border: 0;
+      border-top: 1px solid hsl(var(--border, 218 14% 20%));
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .mem-center:hover { background: hsl(var(--accent, 221 19% 17%)); }
+    .mem-center-ico { flex: none; opacity: 0.85; }
+    .mem-center-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .nt-center {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-width: 900px;
+      width: 100%;
+      margin: 18px auto 0;
+      padding: 10px 12px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      border-radius: 10px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .nt-center:hover { background: hsl(var(--accent, 221 19% 17%)); }
     .row-x {
       flex: none;
       width: 18px; height: 18px;
@@ -358,8 +395,7 @@
       white-space: nowrap;
     }
     #chk-private, #chk-sel { accent-color: hsl(var(--ring, 218 100% 65%)); cursor: pointer; }
-    #btn-clear {
-      margin-left: auto;
+    #btn-memory, #btn-clear {
       border: none; border-radius: 4px;
       background: transparent;
       color: hsl(var(--muted-foreground, 217 9% 59%));
@@ -367,7 +403,11 @@
       padding: 2px 6px;
       cursor: pointer;
     }
-    #btn-clear:hover { background: hsl(var(--accent, 221 19% 17%)); }
+    /* The cross-site overview: always reachable, whether or not the page on
+       screen is a favorited site (the ⚡ entry is per-site). */
+    #btn-memory { margin-left: auto; }
+    #btn-clear { margin-left: 0; }
+    #btn-memory:hover, #btn-clear:hover { background: hsl(var(--accent, 221 19% 17%)); }
     #btn-clear.armed { color: hsl(0 72% 62%); }
 
     /* The engine view is positioned exactly over this region by the host
@@ -632,6 +672,7 @@
       <label id="sel-wrap" title="开启后,在网页里选中文字会在选区下方弹出操作条">
         <input type="checkbox" id="chk-sel" /> 划词
       </label>
+      <button id="btn-memory" title="所有站点的记忆、跨站工作流与失败账本">记忆中心</button>
       <button id="btn-clear" title="删除全部历史记录">清空历史</button>
     </div>
   </div>
@@ -646,6 +687,10 @@
     <div class="nt-head">收藏</div>
     <div id="nt-favs" class="nt-grid"></div>
     <div id="nt-empty" class="nt-empty" hidden>收藏的网页会出现在这里。打开一个网页，点地址栏右侧的 ★ 收藏。</div>
+    <button id="nt-memory" class="nt-center" type="button">
+      <span class="nt-title">🌐 记忆中心</span>
+      <span class="nt-url">所有站点 · 跨站工作流 · 失败账本</span>
+    </button>
   </div>
 
   <script>
@@ -1857,6 +1902,19 @@
         if (!rows.length) {
           rows.push('<div class="empty">本站还没有记忆、配方或采集。收藏本站并完成一次操作，或让 AI 建一条采集配方。</div>');
         }
+        // Cross-site surface. The memory panel is hidden from the right-column
+        // rail (manifest `hidden`): it belongs to THIS plugin, and site assets
+        // are managed from this dropdown, so its door lives here too.
+        rows.push(
+          '<button class="mem-center" data-memory-center="1" type="button">' +
+            '<span class="mem-center-ico">🌐</span>' +
+            '<span class="mem-center-main">' +
+              '<span class="row-title">记忆中心</span>' +
+              '<span class="row-url">所有站点 · 跨站工作流 · 失败账本</span>' +
+            '</span>' +
+            '<span class="row-side">›</span>' +
+          '</button>'
+        );
         list.innerHTML = rows.join('');
       }
 
@@ -2394,6 +2452,12 @@
           }
           return;
         }
+        var memCenter = target.closest ? target.closest('[data-memory-center]') : null;
+        if (memCenter) {
+          closeOmnibox();
+          act('memory.openCenter', {});
+          return;
+        }
         var row = target.closest ? target.closest('[data-open]') : null;
         if (row) choose(flatItems()[Number(row.getAttribute('data-open'))]);
       }
@@ -2495,6 +2559,20 @@
       // Clicking into the page (the native engine view) steals focus without
       // our page hearing a click — window blur is the only signal we get.
       window.addEventListener('blur', closeOmnibox);
+
+      // The new-tab page is the one place every user lands, favorited site or
+      // not — the cross-site overview must not be reachable only from the
+      // per-site ⚡ menu.
+      document.getElementById('nt-memory').addEventListener('click', function () {
+        act('memory.openCenter', {});
+      });
+
+      // Footer entry in the address dropdown: the launcher is where the user
+      // already goes to find a site, so the cross-site overview belongs here.
+      document.getElementById('btn-memory').addEventListener('click', function () {
+        closeOmnibox();
+        act('memory.openCenter', {});
+      });
 
       // The tools panel is a dropdown, not a page: a click anywhere else in
       // the panel folds it. Clicks on the native page arrive as window blur.

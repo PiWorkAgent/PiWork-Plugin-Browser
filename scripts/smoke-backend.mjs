@@ -228,6 +228,10 @@ function handleFromBackend(msg) {
         case 'browser.getUrl':
           sendToBackend({ type: 'call-result', id: msg.id, result: { url: currentUrl, title: currentTitle } });
           break;
+        // A plugin may open one of its own (possibly hidden) panels.
+        case 'panel.open':
+          sendToBackend({ type: 'call-result', id: msg.id, result: { ok: true } });
+          break;
         case 'browser.getState':
           sendToBackend({ type: 'call-result', id: msg.id, result: { url: currentUrl, title: currentTitle, snapshot: snapshotText } });
           break;
@@ -520,6 +524,16 @@ check(
   'an unknown panel method is rejected with the known list',
   unknownReq?.ok === false && /unknown panel method/.test(unknownReq?.error ?? ''),
   JSON.stringify(unknownReq),
+);
+
+// The memory-center panel is `hidden`: it is not a rail entry, so the browser
+// panel opens it through panel.open.
+const memCenterReq = await panelRequest('q6b', 'memory.openCenter', {});
+check(
+  'the memory center opens through panel.open (hidden, not a rail entry)',
+  memCenterReq?.ok === true &&
+    calls.some((c) => c.method === 'panel.open' && c.params?.panelId === 'memory'),
+  JSON.stringify(memCenterReq),
 );
 
 // host-event: agent navigated somewhere → the address bar must hear about it.
