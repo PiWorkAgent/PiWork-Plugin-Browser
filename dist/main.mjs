@@ -3120,6 +3120,24 @@ __name(selSource, "selSource");
 
 // src/backend/index.ts
 var NAVIGATE_TIMEOUT_MS = 6e4;
+async function openDisplayUrl(ctx, url, tabId) {
+  try {
+    return await ctx.call(
+      "browser.openUrl",
+      { url, tabId },
+      { timeoutMs: NAVIGATE_TIMEOUT_MS }
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/(unknown|no such) capability/i.test(message)) throw err;
+    return await ctx.call(
+      "browser.navigate",
+      { url, tabId },
+      { timeoutMs: NAVIGATE_TIMEOUT_MS }
+    );
+  }
+}
+__name(openDisplayUrl, "openDisplayUrl");
 var SNAPSHOT_MAX_CHARS = 8e3;
 var PAGE_CARD_MAX_LINES = 12;
 var PAGE_CARD_MAX_CHARS = 900;
@@ -3458,6 +3476,7 @@ function bucketFor(key) {
 }
 __name(bucketFor, "bucketFor");
 var hostToEngine = /* @__PURE__ */ new Map();
+var challengeByEngine = /* @__PURE__ */ new Map();
 var engineToHost = /* @__PURE__ */ new Map();
 var hostSession = /* @__PURE__ */ new Map();
 var activeHostTab = null;
@@ -3606,6 +3625,8 @@ function pushHostState(ctx, hostTabId) {
     },
     hostTabId
   );
+  const challengeKind = engineId ? challengeByEngine.get(engineId) ?? null : null;
+  ctx.send("browser", "ui.challenge", { active: !!challengeKind, kind: challengeKind }, hostTabId);
 }
 __name(pushHostState, "pushHostState");
 function pushHostTabs(ctx, key) {
@@ -5089,6 +5110,7 @@ function scheduleInject(ctx) {
 }
 __name(scheduleInject, "scheduleInject");
 async function callInjected(ctx, call) {
+  if (!selPopup) return void 0;
   if (!isRecordable(lastUrl)) return void 0;
   try {
     const r = await ctx.call("browser.evaluate", { expression: call }, { timeoutMs: 5e3 });
@@ -5312,7 +5334,11 @@ async function setSelPopup(ctx, on) {
   selPopup = on;
   if (!on) {
     if (injectTimer) clearTimeout(injectTimer);
-    await callInjected(ctx, "window.__piSelDisable ? (window.__piSelDisable(), true) : false");
+    await ctx.call(
+      "browser.evaluate",
+      { expression: "window.__piSelDisable ? (window.__piSelDisable(), true) : false" },
+      { timeoutMs: 5e3 }
+    ).catch(() => void 0);
   } else {
     scheduleInject(ctx);
   }
@@ -5374,11 +5400,7 @@ plugin({
           }
           if (sourceUrl) {
             try {
-              const result = await ctx.call(
-                "browser.openUrl",
-                { url: normalizeUrl(sourceUrl), tabId: cloneId },
-                { timeoutMs: NAVIGATE_TIMEOUT_MS }
-              );
+              const result = await openDisplayUrl(ctx, normalizeUrl(sourceUrl), cloneId);
               const row = b.tabs.find((t) => t.id === cloneId);
               if (row) {
                 if (result?.url) row.url = result.url;
@@ -5419,11 +5441,7 @@ plugin({
       if (p.url && engineRecreated) {
         loadedHosts.add(hostTabId);
         try {
-          const result = await ctx.call(
-            "browser.openUrl",
-            { url: normalizeUrl(p.url), tabId: engineId },
-            { timeoutMs: NAVIGATE_TIMEOUT_MS }
-          );
+          const result = await openDisplayUrl(ctx, normalizeUrl(p.url), engineId);
           const row = b.tabs.find((t) => t.id === engineId);
           if (row && result?.url) row.url = result.url;
           if (row && result?.title) row.title = result.title;
@@ -5473,14 +5491,7 @@ plugin({
         const engineId = hostEngine ?? (await ensureTab(ctx, key)).id;
         bindHostTab(hostTabId, engineId, sessionId);
         loadedHosts.add(hostTabId);
-        const result = await ctx.call(
-          // Display navigation: the host loads it without attaching CDP or
-          // injecting helpers, so anti-bot pages (zhipin.com) treat the tab like
-          // a plain browser instead of looping a security check.
-          "browser.openUrl",
-          { url: normalizeUrl(params.url), tabId: engineId },
-          { timeoutMs: NAVIGATE_TIMEOUT_MS }
-        );
+        const result = await openDisplayUrl(ctx, normalizeUrl(params.url), engineId);
         if (result?.url) lastUrl = result.url;
         const row = bucketFor(key).tabs.find((x) => x.id === engineId);
         if (row && result?.url) row.url = result.url;
@@ -5575,11 +5586,7 @@ plugin({
         b.tabs.push(tab);
         b.activeTabId = tab.id;
         if (params.url) {
-          const result = await ctx.call(
-            "browser.openUrl",
-            { url: normalizeUrl(params.url), tabId: tab.id },
-            { timeoutMs: NAVIGATE_TIMEOUT_MS }
-          );
+          const result = await openDisplayUrl(ctx, normalizeUrl(params.url), tab.id);
           tab.url = result?.url ?? "";
         }
         await ctx.call("panel.open", {
@@ -5616,6 +5623,7 @@ plugin({
           });
         }
         await ctx.call("browser.closeTab", { tabId });
+        challengeByEngine.delete(tabId);
         const b = bucketFor(key);
         b.tabs = b.tabs.filter((t) => t.id !== tabId);
         if (b.activeTabId === tabId) {
@@ -5623,6 +5631,23 @@ plugin({
         }
         pushHostTabs(ctx, key);
         return { ok: true };
+      }
+      // "Open in the system browser" from the challenge strip. The host owns
+      // shell.openExternal (http/https only); an older host has no such
+      // capability and the panel shows that instead of a dead button.
+      case "challenge.openExternal": {
+        const url = String(rowOfEngine(hostEngine)?.url || lastUrl || "");
+        if (!/^https?:/i.test(url)) throw new Error("\u5F53\u524D\u9875\u9762\u4E0D\u662F\u53EF\u6253\u5F00\u7684\u7F51\u9875");
+        try {
+          await ctx.call("browser.openExternal", { url });
+          return { ok: true };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (/(unknown|no such) capability/i.test(message)) {
+            return { ok: false, error: "\u5F53\u524D\u5E94\u7528\u7248\u672C\u4E0D\u652F\u6301\u7528\u7CFB\u7EDF\u6D4F\u89C8\u5668\u6253\u5F00\uFF0C\u8BF7\u5148\u5347\u7EA7 PiWork\u3002" };
+          }
+          return { ok: false, error: message };
+        }
       }
       // Pure strip-order change: no focus, no view moves. The HOST registry is
       // the truth for order — the mirror re-pulls so agent tool listings agree
@@ -6154,7 +6179,7 @@ plugin({
       }
       default:
         throw new Error(
-          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, tabs.new, tabs.activate, tabs.close, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter)`
+          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, tabs.new, tabs.activate, tabs.close, challenge.openExternal, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter)`
         );
     }
   },
@@ -6170,6 +6195,24 @@ plugin({
       const playback = d;
       await setReadStateInPage(ctx, Boolean(playback.playing));
       await imtOnPlayback(ctx, playback);
+      return;
+    }
+    if (event === "browser.challenge") {
+      const tabId2 = String(d.tabId ?? "");
+      if (!tabId2) return;
+      const kind = d.active === false || !d.kind ? "" : String(d.kind);
+      if (kind) challengeByEngine.set(tabId2, kind);
+      else challengeByEngine.delete(tabId2);
+      await ensureLoaded(ctx);
+      const challengeHost = hostOfEngine(tabId2);
+      if (challengeHost && sessionOfHost(challengeHost) === panelSession) {
+        ctx.send(
+          "browser",
+          "ui.challenge",
+          { active: !!kind, kind: kind || null },
+          challengeHost
+        );
+      }
       return;
     }
     if (event === "browser.tabOpened") {
@@ -6423,6 +6466,7 @@ plugin({
           });
         }
         await ctx.call("browser.closeTab", { tabId });
+        challengeByEngine.delete(tabId);
         const closeKey = bucketKey(sessionKey);
         const b = bucketFor(closeKey);
         b.tabs = b.tabs.filter((t) => t.id !== tabId);

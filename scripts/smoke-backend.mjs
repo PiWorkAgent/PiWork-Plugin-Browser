@@ -169,6 +169,10 @@ function sendToBackend(msg) {
 /** What the fake browser reports back. */
 let currentUrl = 'about:blank';
 let currentTitle = '';
+/** Whether this fake host has the CDP-free display navigation (host >= 0.4.8). */
+let supportsOpenUrl = true;
+/** Whether this fake host can hand a link to the system browser (host >= 0.4.8). */
+let supportsOpenExternal = true;
 let snapshotText = '[button] "登录" ref=[1]\n[input] "搜索" ref=[2]';
 
 /** The fake multi-tab engine: one live tab, per the smoke flow's needs. */
@@ -205,8 +209,13 @@ function handleFromBackend(msg) {
           smokeTab.url = currentUrl;
           sendToBackend({ type: 'call-result', id: msg.id, result: { url: currentUrl, title: currentTitle } });
           break;
-        // Display navigation (the panel's omnibox) loads without automation.
         case 'browser.openUrl':
+          // Display navigation: the host loads without CDP. Old hosts reject
+          // it (the plugin must then fall back), so the toggle models both.
+          if (!supportsOpenUrl) {
+            sendToBackend({ type: 'call-result', id: msg.id, error: 'no such capability: browser.openUrl' });
+            break;
+          }
           currentUrl = msg.params.url;
           currentTitle = 'Example Domain';
           smokeTab.url = currentUrl;
@@ -220,6 +229,11 @@ function handleFromBackend(msg) {
             sendToBackend({ type: 'call-result', id: msg.id, result: { ok: true } });
           }
           break;
+        case 'browser.openExternal':
+          if (!supportsOpenExternal) {
+            sendToBackend({ type: 'call-result', id: msg.id, error: 'no such capability: browser.openExternal' });
+            break;
+          }
         case 'browser.closeTab':
         case 'browser.setSplitTabs':
         case 'browser.reorderTab':
@@ -495,12 +509,35 @@ check(
   JSON.stringify(panelSent),
 );
 
+// Panel mount pushes the shell theme at the in-page selection popup. With the
+// popup OFF (the default) there is nothing to theme, and `browser.evaluate`
+// would attach the CDP debugger to a page the user is merely browsing —
+// enough for anti-bot sites (zhipin.com) to start looping it.
+const evalsBeforeTheme = calls.filter((c) => c.method === 'browser.evaluate').length;
+const mountThemeReq = await panelRequest('q0', 'sel.theme', { dark: false, tokens: { background: '0 0% 100%' } });
+check(
+  'panel sel.theme with the popup off never evaluates into the page',
+  mountThemeReq?.ok === true && calls.filter((c) => c.method === 'browser.evaluate').length === evalsBeforeTheme,
+  JSON.stringify(mountThemeReq),
+);
+
 const navReq = await panelRequest('q1', 'nav.open', { url: 'example.org' });
 check(
-  'panel nav.open reaches browser.openUrl and answers ok',
+  'panel nav.open uses the CDP-free browser.openUrl and answers ok',
   calls.some((c) => c.method === 'browser.openUrl' && c.params.url === 'https://example.org') &&
     navReq?.ok === true && navReq?.result?.url === 'https://example.org',
   JSON.stringify(navReq),
+);
+
+// Older hosts have no browser.openUrl; navigation must still work there.
+supportsOpenUrl = false;
+const navFallback = await panelRequest('q1b', 'nav.open', { url: 'example.net' });
+supportsOpenUrl = true;
+check(
+  'panel nav.open falls back to browser.navigate on an older host',
+  calls.some((c) => c.method === 'browser.navigate' && c.params.url === 'https://example.net') &&
+    navFallback?.ok === true,
+  JSON.stringify(navFallback),
 );
 
 await panelRequest('q2', 'nav.back');
@@ -546,10 +583,47 @@ check(
   JSON.stringify(panelSent),
 );
 
+// host-event: the host detected an anti-bot challenge (Cloudflare) on the tab.
+panelSent.length = 0;
+sendToBackend({ type: 'host-event', event: 'browser.challenge', data: { tabId: smokeTab.id, kind: 'cloudflare', active: true } });
+await new Promise((r) => setTimeout(r, 60));
+check(
+  'browser.challenge host event reaches the panel as an active strip',
+  panelSent.some((m) => m.kind === 'event' && m.event === 'ui.challenge' && m.data?.active === true && m.data?.kind === 'cloudflare'),
+  JSON.stringify(panelSent),
+);
+
+const openExt = await panelRequest('c1', 'challenge.openExternal');
+check(
+  'challenge.openExternal hands the page to browser.openExternal',
+  openExt?.ok === true &&
+    calls.some((c) => c.method === 'browser.openExternal' && c.params.url === 'https://agent-opened.example'),
+  JSON.stringify(openExt),
+);
+
+// An old host has no system-browser bridge: the panel must hear why instead
+// of a dead button.
+supportsOpenExternal = false;
+const openExtOld = await panelRequest('c2', 'challenge.openExternal');
+supportsOpenExternal = true;
+check(
+  'challenge.openExternal on an old host explains the upgrade instead of failing silently',
+  openExtOld?.ok === true && /升级/.test(openExtOld?.result?.error ?? ''),
+  JSON.stringify(openExtOld),
+);
+
+panelSent.length = 0;
+sendToBackend({ type: 'host-event', event: 'browser.challenge', data: { tabId: smokeTab.id, kind: null, active: false } });
+await new Promise((r) => setTimeout(r, 60));
+check(
+  'the challenge strip clears when the host reports it passed',
+  panelSent.some((m) => m.kind === 'event' && m.event === 'ui.challenge' && m.data?.active === false),
+  JSON.stringify(panelSent),
+);
+
 // ── omnibox: history, favorites, private mode ──
 // lastUrl is https://agent-opened.example at this point (the host event above),
 // which is what a star click with no explicit url means.
-
 const fav = await panelRequest('f1', 'favorites.toggle', {});
 check(
   'favorites.toggle with no url favorites the current page',
