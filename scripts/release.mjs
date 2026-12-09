@@ -130,6 +130,24 @@ if (!REPO) {
   console.warn('note: no --repo/GITHUB_REPOSITORY — index URL is relative (local market only)');
 }
 
+/**
+ * Documentation the plugin center shows before install. Declared in the index
+ * (the client no longer has to derive it) so a market that is not hosted on
+ * GitHub can point at its own copy; a local build with no repo has no
+ * published URL, so the field is omitted and the client derives it.
+ */
+const readme = {};
+if (REPO) {
+  for (const [lang, file] of [
+    ['zh', 'README.md'],
+    ['en', 'README.en.md'],
+  ]) {
+    if (existsSync(join(ROOT, file))) {
+      readme[lang] = `https://raw.githubusercontent.com/${REPO}/${tag}/${file}`;
+    }
+  }
+}
+
 const index = {
   version: 1,
   updated: new Date().toISOString(),
@@ -144,6 +162,7 @@ const index = {
       sha256: createHash('sha256').update(zipBytes).digest('hex'),
       size: zipBytes.length,
       permissions: manifest.permissions ?? [],
+      ...(Object.keys(readme).length > 0 ? { readme } : {}),
     },
   ],
 };
