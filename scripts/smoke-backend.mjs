@@ -1483,6 +1483,11 @@ check(
   JSON.stringify(sentChats),
 );
 check(
+  '翻译 keeps a folded chat column folded — the answer lands in the popup',
+  sentChatParams[sentChatParams.length - 1]?.openChat === false,
+  JSON.stringify(sentChatParams[sentChatParams.length - 1] ?? null),
+);
+check(
   'the popup card shows a pending state while the agent works',
   fakePage.notes.some((n) => n.state === 'pending' && n.kind === 'translate'),
   JSON.stringify(fakePage.notes),
@@ -1595,7 +1600,8 @@ check(
     calls.filter((c) => c.method === 'ai.complete').length === aiBefore &&
     String(analyzeParams?.title) === '整页分析' &&
     /远程办公值得吗/.test(String(analyzeParams?.agentText ?? '')) &&
-    /产出提升了 13%/.test(String(analyzeParams?.agentText ?? '')),
+    /产出提升了 13%/.test(String(analyzeParams?.agentText ?? '')) &&
+    analyzeParams?.openChat === true,
   JSON.stringify({ result: analyzeReq?.result, params: analyzeParams }),
 );
 check(
@@ -1621,7 +1627,8 @@ check(
   explainReq?.ok === true &&
     String(explainParams?.title) === '整页解释' &&
     /解释/.test(String(explainParams?.agentText ?? '')) &&
-    String(explainParams?.agentText) !== String(analyzeParams?.agentText),
+    String(explainParams?.agentText) !== String(analyzeParams?.agentText) &&
+    explainParams?.openChat === true,
   JSON.stringify({ result: explainReq?.result, params: explainParams }),
 );
 

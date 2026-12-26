@@ -741,6 +741,9 @@ async function imtReadPage(
     quote: body.length > 800 ? body.slice(0, 800) + '…' : body,
     agentText: `${kind === 'explain' ? EXPLAIN_TASK : ANALYZE_TASK}\n\n${buildArticlePayload(article)}`,
     source: { ...(pageTitle ? { label: pageTitle } : {}), ...(url ? { url } : {}) },
+    // Nothing is drawn in the panel — the answer belongs in the conversation,
+    // so a folded chat column should open to show it.
+    openChat: true,
   });
   return { ok: true };
 }
@@ -3368,6 +3371,10 @@ async function handleAction(ctx: PluginContext, action: SelAction): Promise<void
           title: `${kind}网页内容`,
           quote: text,
           source: actionSource(action, url),
+          // The answer comes back into the in-page popup via browser_show, not
+          // the conversation. Popping a folded chat column open would shrink
+          // the browser panel and reflow/re-zoom the page the user is reading.
+          openChat: false,
         });
       } catch (err) {
         pendingNote = null;
@@ -3405,6 +3412,9 @@ async function handleAction(ctx: PluginContext, action: SelAction): Promise<void
           title: '划词提问',
           ...(quote ? { quote } : {}),
           source: actionSource(action, url),
+          // Answered in the popup via browser_show — the chat column stays as
+          // the user left it, so the panel they are reading is not resized.
+          openChat: false,
         });
       } catch (err) {
         ctx.log.warn(`chat.send failed: ${describe(err)}`);

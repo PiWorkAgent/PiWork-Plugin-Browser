@@ -3326,7 +3326,10 @@ async function imtReadPage(ctx, binding, kind) {
     agentText: `${kind === "explain" ? EXPLAIN_TASK : ANALYZE_TASK}
 
 ${buildArticlePayload(article)}`,
-    source: { ...pageTitle ? { label: pageTitle } : {}, ...url ? { url } : {} }
+    source: { ...pageTitle ? { label: pageTitle } : {}, ...url ? { url } : {} },
+    // Nothing is drawn in the panel — the answer belongs in the conversation,
+    // so a folded chat column should open to show it.
+    openChat: true
   });
   return { ok: true };
 }
@@ -5251,7 +5254,11 @@ async function handleAction(ctx, action) {
           agentText: agentTaskPrompt(kind, text, url),
           title: `${kind}\u7F51\u9875\u5185\u5BB9`,
           quote: text,
-          source: actionSource(action, url)
+          source: actionSource(action, url),
+          // The answer comes back into the in-page popup via browser_show, not
+          // the conversation. Popping a folded chat column open would shrink
+          // the browser panel and reflow/re-zoom the page the user is reading.
+          openChat: false
         });
       } catch (err) {
         pendingNote = null;
@@ -5282,7 +5289,10 @@ async function handleAction(ctx, action) {
           agentText: parts.join("\n\n"),
           title: "\u5212\u8BCD\u63D0\u95EE",
           ...quote ? { quote } : {},
-          source: actionSource(action, url)
+          source: actionSource(action, url),
+          // Answered in the popup via browser_show — the chat column stays as
+          // the user left it, so the panel they are reading is not resized.
+          openChat: false
         });
       } catch (err) {
         ctx.log.warn(`chat.send failed: ${describe3(err)}`);
