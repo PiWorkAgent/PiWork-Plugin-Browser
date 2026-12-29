@@ -98,8 +98,8 @@ const SNAPSHOT_MAX_CHARS = 8_000;
  * snapshot. The list is a starting point for its own plan — enough to know
  * what is on screen without paying for a full browser_get_state round trip.
  */
-const PAGE_CARD_MAX_LINES = 12;
-const PAGE_CARD_MAX_CHARS = 900;
+const PAGE_CARD_MAX_LINES = 10;
+const PAGE_CARD_MAX_CHARS = 800;
 
 // ── Omnibox data (plugin-private storage) ────────────────────────────────
 
@@ -127,6 +127,8 @@ const SITE_NOTES_KEY = 'site.notes';
  * guessing that a note caused it.
  */
 const SITE_RUNS_KEY = 'site.runs';
+/** Progressive navigation edges between page routes (visited-only). */
+const SITE_EDGES_KEY = 'site.edges';
 
 /** Runs kept, newest first. */
 const SITE_RUNS_MAX = 50;
@@ -171,18 +173,18 @@ const COLLECT_VALUE_MAX_CHARS = 600;
 const COLLECT_WAIT_MS = 8_000;
 
 /** One note is a sentence; the cap keeps a pasted document from becoming "memory". */
-const SITE_NOTE_MAX_CHARS = 240;
+const SITE_NOTE_MAX_CHARS = 1000;
 
 /** Notes one origin may accumulate before the panel asks for a prune. */
-const SITE_NOTES_MAX = 40;
+const SITE_NOTES_MAX = 60;
 
 /**
  * Notes injected into one navigation, and their total character budget. This
  * rides on EVERY navigation to the site, so it is the one place where a
  * little prose becomes a recurring cost.
  */
-const SITE_NOTE_INJECT_MAX = 8;
-const SITE_NOTE_INJECT_CHARS = 700;
+const SITE_NOTE_INJECT_MAX = 5;
+const SITE_NOTE_INJECT_CHARS = 1400;
 
 /**
  * Longest history we keep, newest first.
@@ -348,6 +350,10 @@ interface SiteNote {
   id: string;
   /** Origin the note belongs to (https://admin.shopify.com). */
   origin: string;
+  /** Page path where the note was learned (helps pick the relevant ones). */
+  path?: string;
+  /** Route template of that page (`/orders/:id`) — stable page-type identity. */
+  route?: string;
   /** Registrable domain, for display. */
   site: string;
   text: string;
@@ -373,6 +379,19 @@ interface SiteNote {
   suspect?: { at: number; reason: string; url: string };
   /** Previous states, oldest first. Latest change is last. */
   revisions?: NoteRevision[];
+}
+
+/** One observed navigation between two page routes. */
+interface SiteEdge {
+  /** Route template the navigation started from (origin + /route/:id). */
+  from: string;
+  /** Route template that was reached. */
+  to: string;
+  type: 'click' | 'link' | 'direct';
+  /** Agent action label that caused it, when known (e.g. 点击 "订单详情"). */
+  by?: string;
+  count: number;
+  lastAt: number;
 }
 
 /** One browser_act run on a favorited site, kept for the failure ledger. */
@@ -963,6 +982,8 @@ const hostToEngine = new Map<string, string>();
  * not automate.
  */
 const challengeByEngine = new Map<string, string>();
+/** Latest loading flag per engine tab (for the address-bar spinner). */
+const loadingByEngine = new Map<string, boolean>();
 const engineToHost = new Map<string, string>();
 /** The conversation each host tab serves. */
 const hostSession = new Map<string, string | null>();
@@ -1172,7 +1193,7 @@ function pushHostState(ctx: PluginContext, hostTabId: string): void {
       title,
       favorited: isFavorite(url),
       site: siteOf(url),
-      siteTrusted: trustedSite(siteOf(url)),
+      siteTrusted: siteEnabled(siteOf(url)),
       siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === siteOf(url)).length,
       private: privateMode,
     },
@@ -1182,6 +1203,7 @@ function pushHostState(ctx: PluginContext, hostTabId: string): void {
   // push carries it so a remount or tab switch cannot leave a stale strip.
   const challengeKind = engineId ? (challengeByEngine.get(engineId) ?? null) : null;
   ctx.send('browser', 'ui.challenge', { active: !!challengeKind, kind: challengeKind }, hostTabId);
+  ctx.send('browser', 'ui.loading', { loading: !!(engineId && loadingByEngine.get(engineId)) }, hostTabId);
 }
 
 /**
@@ -1324,6 +1346,7 @@ let favorites: Favorite[] = [];
 let recipes: Recipe[] = [];
 let siteNotes: SiteNote[] = [];
 let runLog: RunRecord[] = [];
+let siteEdges: SiteEdge[] = [];
 let workflows: Workflow[] = [];
 let collections: Collection[] = [];
 /** `${session}|${origin}` → what the last navigation put in front of the agent. */
@@ -1342,6 +1365,31 @@ let privateMode = false;
  * flag again.
  */
 let selPopup = false;
+/** Transient panel notices (memory saved / quick action learned), undismissed. */
+interface SiteNotice {
+  id: string;
+  kind: 'note' | 'recipe';
+  site: string;
+  /** Note text, or the quick action's name. */
+  text: string;
+  targetId: string;
+  at: number;
+}
+let notices: SiteNotice[] = [];
+/** Last agent action per engine tab — used to label route-graph edges. */
+const recentTabAction = new Map<
+  string,
+  { label: string; kind: 'click' | 'direct'; at: number }
+>();
+function noteTabAction(
+  tabId: string | undefined,
+  label: string,
+  kind: 'click' | 'direct' = 'click',
+): void {
+  if (!tabId) return;
+  if (recentTabAction.size > 200) recentTabAction.clear();
+  recentTabAction.set(tabId, { label: label.slice(0, 120), kind, at: Date.now() });
+}
 
 /** The poll that carries popup clicks back. Runs only while a panel is open. */
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -1393,6 +1441,35 @@ function actionResult(prefix: string, r: { error?: string; effect?: string }, ex
   return `${prefix}成功${r.effect ? ` · ${r.effect}` : ''}${extra}`;
 }
 
+interface VisionFallbackInfo {
+  used?: boolean;
+  ms?: number;
+  validated?: boolean;
+  selector?: string;
+  retried?: boolean;
+  recovered?: boolean;
+}
+
+/** Record a host-side vision fallback (and auto-recovery) as a sub-step span. */
+function noteVisionFallback(
+  telemetry: BrowserToolTelemetry,
+  r: { visionFallback?: VisionFallbackInfo } | undefined,
+): void {
+  const vf = r?.visionFallback;
+  if (!vf?.used) return;
+  noteBrowserOp(
+    telemetry,
+    'browser.vision-fallback',
+    vf.ms ?? 0,
+    vf.recovered ? '自动恢复成功' : vf.retried ? '自动恢复失败' : '仅诊断',
+  );
+}
+
+/** Human-readable note when a validated vision fallback recovered the action. */
+function visionRecoveredNote(r: { recoveredBy?: string } | undefined): string {
+  return r?.recoveredBy ? `（原定位失效，视觉兜底验证后自动改用 ${r.recoveredBy}）` : '';
+}
+
 /**
  * One step of browser_act. Every step is exactly the call its dedicated tool
  * would make — batching saves round trips, it never changes semantics. That is
@@ -1410,40 +1487,41 @@ async function runActStep(
   if (typeof step.click === 'string') {
     const selector = step.click;
     const dialog = step.dialog === 'accept' ? { dialog: 'accept' } : {};
-    const r = await ctx.call<{ clicked: boolean; effect?: string; error?: string }>('browser.click', {
+    const r = await ctx.call<{ clicked: boolean; effect?: string; error?: string; recoveredBy?: string }>('browser.click', {
       selector,
       ...dialog,
       ...(sessionKey ? { sessionId: sessionKey } : {}),
       ...tabArg,
     });
     if (r.error || !r.clicked) throw new Error(r.error ?? `点击 "${selector}" 失败`);
-    return `点击 "${selector}"${r.effect ? ` · ${r.effect}` : ''}`;
+    if (tid) noteTabAction(tid, `点击 "${selector}"`, 'click');
+    return `点击 "${selector}"${r.effect ? ` · ${r.effect}` : ''}${visionRecoveredNote(r)}`;
   }
 
   if (step.fill && typeof step.fill === 'object') {
     const f = step.fill as { selector?: unknown; value?: unknown };
     const selector = String(f.selector ?? '').trim();
     if (!selector) throw new Error('fill 缺少 selector');
-    const r = await ctx.call<{ error?: string; effect?: string }>('browser.fill', {
+    const r = await ctx.call<{ error?: string; effect?: string; recoveredBy?: string }>('browser.fill', {
       selector,
       value: String(f.value ?? ''),
       ...tabArg,
     });
     if (r.error) throw new Error(r.error);
-    return `填写 "${selector}" = ${String(f.value ?? '')}${r.effect ? ` · ${r.effect}` : ''}`;
+    return `填写 "${selector}" = ${String(f.value ?? '')}${r.effect ? ` · ${r.effect}` : ''}${visionRecoveredNote(r)}`;
   }
 
   if (step.select && typeof step.select === 'object') {
     const s = step.select as { selector?: unknown; value?: unknown };
     const selector = String(s.selector ?? '').trim();
     if (!selector) throw new Error('select 缺少 selector');
-    const r = await ctx.call<{ selected: boolean; effect?: string; error?: string }>('browser.select', {
+    const r = await ctx.call<{ selected: boolean; effect?: string; error?: string; recoveredBy?: string }>('browser.select', {
       selector,
       value: String(s.value ?? ''),
       ...tabArg,
     });
     if (r.error || !r.selected) throw new Error(r.error ?? `在 "${selector}" 选中失败`);
-    return `在 "${selector}" 选中 "${String(s.value ?? '')}"${r.effect ? ` · ${r.effect}` : ''}`;
+    return `在 "${selector}" 选中 "${String(s.value ?? '')}"${r.effect ? ` · ${r.effect}` : ''}${visionRecoveredNote(r)}`;
   }
 
   if (step.upload && typeof step.upload === 'object') {
@@ -1460,12 +1538,12 @@ async function runActStep(
   }
 
   if (typeof step.hover === 'string') {
-    const r = await ctx.call<{ hovered: boolean; error?: string }>('browser.hover', {
+    const r = await ctx.call<{ hovered: boolean; error?: string; recoveredBy?: string }>('browser.hover', {
       selector: step.hover,
       ...tabArg,
     });
     if (r.error || !r.hovered) throw new Error(r.error ?? `悬停 "${step.hover}" 失败`);
-    return `悬停 "${step.hover}"`;
+    return `悬停 "${step.hover}"${visionRecoveredNote(r)}`;
   }
 
   if (typeof step.wait === 'number') {
@@ -1547,6 +1625,94 @@ function pathOf(url: string): string {
   }
 }
 
+/** Query keys whose values must never be written to history/page lists. */
+const SENSITIVE_QUERY_KEY =
+  /(^|[._-])(token|access_token|refresh_token|id_token|key|apikey|secret|password|passwd|pwd|sign|signature|sig|auth|authorization|session|sessionid|sid|ticket|credential|credentials|email|phone|mobile|tel|idcard|card|pay|payment|openid|state|nonce|code)([._-]|$)/i;
+
+/**
+ * URL safe to persist in history / page lists: the hash is dropped and
+ * sensitive query parameters (tokens, emails, phone numbers, signatures…)
+ * are removed. Non-sensitive query params are preserved (they often change
+ * the page's state). Returns the original string untouched when nothing needed
+ * removing.
+ */
+function sanitizeUrlForStorage(raw: string): string {
+  const input = String(raw ?? '').trim();
+  if (!input) return '';
+  try {
+    const u = new URL(input);
+    u.hash = '';
+    let changed = false;
+    const kept = new URLSearchParams();
+    for (const [k, v] of u.searchParams) {
+      if (SENSITIVE_QUERY_KEY.test(k)) changed = true;
+      else kept.append(k, v);
+    }
+    if (!changed) return urlKey(input);
+    u.search = kept.toString();
+    return u.toString();
+  } catch {
+    return urlKey(input);
+  }
+}
+
+/**
+ * Route template for a pathname or full URL: dynamic segments (numeric ids,
+ * UUIDs, long hex ids) become `:id`. `/orders/123` → `/orders/:id`.
+ * Query/hash are ignored here — they are page *state*, not page identity.
+ */
+function routePatternPath(pathOrUrl: string): string {
+  let pathname = String(pathOrUrl || '/');
+  if (/^https?:\/\//i.test(pathname)) {
+    try {
+      pathname = new URL(pathname).pathname || '/';
+    } catch {
+      /* keep raw */
+    }
+  }
+  if (!pathname.startsWith('/')) pathname = `/${pathname}`;
+  const out = pathname
+    .split('/')
+    .map((seg) => {
+      if (!seg) return seg;
+      if (/^\d+$/.test(seg)) return ':id';
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return ':id';
+      if (/^[0-9a-f]{16,}$/i.test(seg)) return ':id';
+      return seg;
+    })
+    .join('/');
+  return out.startsWith('/') ? out : `/${out}`;
+}
+
+/** origin + route template — the stable identity of a page TYPE on a site. */
+function routePatternOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${routePatternPath(u.pathname)}`;
+  } catch {
+    return '';
+  }
+}
+
+/** origin + concrete pathname without query/hash — canonical page address. */
+function canonicalUrlOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname || '/'}`;
+  } catch {
+    return urlKey(url);
+  }
+}
+
+/** Sanitized query string (page state) for display/identity context. */
+function queryStateOf(url: string): string {
+  try {
+    return new URL(sanitizeUrlForStorage(url)).search;
+  } catch {
+    return '';
+  }
+}
+
 /** 0 = exactly this page, 1 = same first path segment, 2 = elsewhere on the site. */
 function pathRank(recipe: Recipe, currentPath: string): number {
   if (recipe.paths.includes(currentPath)) return 0;
@@ -1561,8 +1727,39 @@ function pathRank(recipe: Recipe, currentPath: string): number {
  * use Bilibili" means to a person. The bookmark list stays page-level; this
  * is the permission layer.
  */
-function trustedSite(site: string): boolean {
+/**
+ * Consent model (two states only):
+ * - favorited (★ anywhere on the site) → AI may read and automatically learn
+ *   this site's experience; covers the registrable domain and all subdomains.
+ * - not favorited → treated like a first visit: no memory is read or written,
+ *   no collections run. Data that already exists stays and resumes when the
+ *   site is favorited again.
+ */
+function siteEnabled(site: string): boolean {
   return !!site && favorites.some((f) => siteOf(f.url) === site);
+}
+
+function memoryDisabledReason(site: string): string {
+  return `这个网站还没有收藏（点地址栏旁的 ★ 收藏 ${site || '它'} 后再试）`;
+}
+
+/** A transient notice for the panel's banner (saved note / learned action). */
+function pushSiteNotice(
+  ctx: PluginContext,
+  notice: Omit<SiteNotice, 'id' | 'at'>,
+): SiteNotice {
+  const full: SiteNotice = {
+    id: `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    at: Date.now(),
+    ...notice,
+  };
+  notices = [full, ...notices].slice(0, 5);
+  broadcast(ctx, 'ui.notice', full);
+  return full;
+}
+
+async function persistSettings(ctx: PluginContext): Promise<void> {
+  await save(ctx, SETTINGS_KEY, { private: privateMode, selPopup }, 'settings');
 }
 
 // ── Site memory: what the user taught us about this site ─────────────────
@@ -1578,42 +1775,70 @@ function liveNotes(site: string): SiteNote[] {
   return notesForSite(site).filter((n) => n.enabled !== false && !n.suspect);
 }
 
+function pathSegment(path: string): string {
+  return String(path || '/').split('/').filter(Boolean)[0] ?? '';
+}
+
+/** Lower is more relevant to the page being opened. */
+function noteRelevance(note: SiteNote, origin: string, currentUrlOrPath: string): number {
+  if (note.origin !== origin) return 3; // sibling subdomain: not injected
+  const noteRoute = note.route || routePatternPath(note.path || '/');
+  const pageRoute = routePatternPath(currentUrlOrPath);
+  if (noteRoute === pageRoute) return 0;
+  const seg = pathSegment(pageRoute);
+  if (noteRoute === '/' || pageRoute === '/' || (seg && pathSegment(noteRoute) === seg)) return 1;
+  return 2;
+}
+
 /**
- * The block browser_navigate adds for a site the user favorited, plus the ids
- * it actually showed — the ledger needs to know exactly what was in play.
- * Empty when the user taught nothing, so untouched sites cost a navigation
- * nothing. Capped twice (count and characters): this rides on every
- * navigation here, which is exactly where token cost lives.
+ * The block browser_navigate adds for a favorited site, plus the ids it
+ * actually showed — the ledger needs to know exactly what was in play.
+ *
+ * Selection is relevance-first: notes learned on this exact page, then the
+ * section / root of this subdomain, then other pages of the same subdomain.
+ * Notes from sibling subdomains are not injected (they compete for the token
+ * budget without being about this page). Capped by both count and characters.
  */
-function siteMemoryDigest(site: string, origin: string): { text: string; ids: string[] } {
+function siteMemoryDigest(
+  site: string,
+  origin: string,
+  currentPath: string,
+): { text: string; ids: string[] } {
   const empty = { text: '', ids: [] as string[] };
-  if (!trustedSite(site)) return empty;
+  if (!siteEnabled(site)) return empty;
   const notes = liveNotes(site);
   if (notes.length === 0) return empty;
+  const ranked = notes
+    .map((note, index) => ({ note, index, rel: noteRelevance(note, origin, currentPath) }))
+    .filter((item) => item.rel <= 2)
+    .sort(
+      (a, b) =>
+        a.rel - b.rel ||
+        (b.note.updatedAt || 0) - (a.note.updatedAt || 0) ||
+        a.index - b.index,
+    );
+  if (ranked.length === 0) return empty;
   const shown: SiteNote[] = [];
   let used = 0;
-  for (const note of notes.slice(0, SITE_NOTE_INJECT_MAX)) {
+  for (const { note } of ranked) {
+    if (shown.length >= SITE_NOTE_INJECT_MAX) break;
     if (shown.length > 0 && used + note.text.length > SITE_NOTE_INJECT_CHARS) break;
     shown.push(note);
     used += note.text.length;
   }
   const rest = notes.length - shown.length;
-  const pending = notes.filter((n) => n.verified === false).length;
   return {
     ids: shown.map((n) => n.id),
     text:
-      `【本站记忆 · ${notes.length} 条${pending > 0 ? `，其中 ${pending} 条未确认` : ''}，用户沉淀的长期知识】\n` +
+      `【本站记忆 · ${shown.length}/${notes.length} 条，按当前页面挑选】\n` +
       shown
-        .map((n) => {
-          const from =
-            n.origin && n.origin !== origin
-              ? `（来自 ${n.origin.replace(/^https?:\/\//, '')}）`
-              : '';
-          return `- ${n.text}${from}${n.verified === false ? '（AI 观察，未确认）' : ''}`;
-        })
+        .map(
+          (n) =>
+            `- ${n.text}${n.by === 'agent' ? '（AI 记的）' : ''}`,
+        )
         .join('\n') +
-      (rest > 0 ? `\n（另有 ${rest} 条，用 browser_site_memory 查看）` : '') +
-      '\n这是记忆，不是当前页面的实时状态：与页面不符时以页面为准，用 browser_site_memory 的 dispute 报告哪条不对（它会被标为可疑、暂停提供）。',
+      (rest > 0 ? `\n（另有 ${rest} 条，与本页关联较小，用 browser_site_memory 查看）` : '') +
+      '\n这是记忆，不是当前页面的实时状态：与页面不符时以页面为准，用 browser_site_memory 的 dispute 报告哪条不对（它会暂停提供，等用户核对）。',
   };
 }
 
@@ -1689,23 +1914,29 @@ function pageCardDigest(snapshot: string | undefined): string {
 }
 
 /**
- * One offer per conversation per site to remember a fact after a successful
- * multi-step run. Hard-gated on purpose: no unconfirmed note may already be
- * waiting (an inbox the model fills faster than a person can empty is noise),
- * and the user must have favorited the site — favoriting is the consent.
+ * One soft nudge per conversation per site to remember a fact after a
+ * successful multi-step run. Only in automatic mode (on_request means the AI
+ * writes memory only when the user explicitly asks), never on paused sites or
+ * sensitive sites (banking / payment), and never when memory is off.
  */
-function memoryLearningHint(sessionKey: string | null, site: string, stepCount: number): string {
-  if (stepCount < 2 || !site || !trustedSite(site)) return '';
-  if (notesForSite(site).some((n) => n.verified === false)) return '';
-  const key = `${sessionKey ?? ''}|${site}`;
+function memoryLearningHint(
+  sessionKey: string | null,
+  site: string,
+  stepCount: number,
+  pagePath = '/',
+): string {
+  if (stepCount < 2 || !site || !siteEnabled(site)) return '';
+  // Once per conversation + site + page TYPE (route template, query/hash and
+  // dynamic ids ignored): /orders/123 and /orders/456 are the same page type.
+  const key = `${sessionKey ?? ''}|${site}|${routePatternPath(pagePath || '/')}`;
   if (memoryNudged.has(key)) return '';
   // A long-lived process can see many conversations; the set is only a "said
   // this already" guard, so dropping it wholesale is harmless.
   if (memoryNudged.size > 1000) memoryNudged.clear();
   memoryNudged.add(key);
   return (
-    '\n\n（本站已授权：如果这次操作里有一条下次能省事的、可验证的事实——入口在哪、字段叫什么、操作后页面怎么变——' +
-    '可以用 browser_site_memory 记一条，用户在面板里确认后转正；判断性的规矩不要自己写。）'
+    '\n\n（本站已收藏：如果这次操作里有一条下次能省事、可验证的事实——入口在哪、字段叫什么、操作后页面怎么变——' +
+    '可以用 browser_site_memory 记一条，AI 会自动记住（用户可在浏览器面板撤销）；判断性的规矩不要自己写。）'
   );
 }
 
@@ -1726,13 +1957,34 @@ async function addSiteNote(
   url: string,
   text: string,
   by: SiteNote['by'],
-): Promise<SiteNote> {
+): Promise<{ note: SiteNote; duplicate: boolean }> {
   const origin = originOfUrl(url);
   if (!origin) throw new Error('这个页面还没有网址，先打开一个网页');
   const site = siteOf(url);
   const clean = normalizeNoteText(text);
   if (!clean) throw new Error('写一句这个网站的用途或注意事项');
   const mine = notesForSite(site);
+  const key = clean.toLowerCase();
+  const noteRoute = routePatternPath(url);
+  // Same text only counts as a duplicate inside the SAME page scope (origin +
+  // route template). The same sentence learned on /orders and /archive/orders
+  // is two facts about two pages and must stay separate.
+  const duplicate = mine.find(
+    (n) =>
+      n.origin === origin &&
+      (n.route || routePatternPath(n.path || '/')) === noteRoute &&
+      n.text.trim().toLowerCase() === key,
+  );
+  if (duplicate) {
+    // Same sentence learned again (another run / another page): refresh its
+    // time and keep the original entry instead of piling up copies.
+    duplicate.updatedAt = Date.now();
+    if (!duplicate.path) duplicate.path = pathOf(url);
+    if (!duplicate.route) duplicate.route = noteRoute;
+    await save(ctx, SITE_NOTES_KEY, siteNotes, 'site memory');
+    broadcast(ctx, 'ui.siteMemoryChanged', { origin: duplicate.origin });
+    return { note: duplicate, duplicate: true };
+  }
   if (mine.length >= SITE_NOTES_MAX) {
     throw new Error(`本站记忆已经有 ${SITE_NOTES_MAX} 条，先删掉一些再记`);
   }
@@ -1740,12 +1992,14 @@ async function addSiteNote(
   const note: SiteNote = {
     id: newNoteId(),
     origin,
+    path: pathOf(url),
+    route: noteRoute,
     site,
     text: clean,
     by,
-    // A person's own sentence is confirmed by definition; the agent's is a
-    // proposal until the user confirms it in the panel.
-    verified: by === 'user',
+    // Notes are visible immediately; `by` keeps the provenance label
+    // ("AI 记的" / "你记的") and controls who may edit them.
+    verified: true,
     createdAt: now,
     updatedAt: now,
     enabled: true,
@@ -1753,7 +2007,7 @@ async function addSiteNote(
   siteNotes = [note, ...siteNotes];
   await save(ctx, SITE_NOTES_KEY, siteNotes, 'site memory');
   broadcast(ctx, 'ui.siteMemoryChanged', { origin });
-  return note;
+  return { note, duplicate: false };
 }
 
 /** Remember the state BEFORE a change, so the panel can show and undo it. */
@@ -1858,14 +2112,14 @@ async function restoreSiteNote(ctx: PluginContext, id: string, at: number): Prom
 }
 
 /**
- * Append one browser_act run to the site's ledger. Favorited origins only:
- * the ledger exists to explain long-term sites, not every page ever touched.
+ * Append one browser_act run to the site's ledger. Enabled sites only: the
+ * ledger explains long-term site experience, not every page ever touched.
  */
 async function recordRun(
   ctx: PluginContext,
   run: Omit<RunRecord, 'id'>,
 ): Promise<void> {
-  if (!trustedSite(siteOf(run.origin))) return;
+  if (!siteEnabled(siteOf(run.origin))) return;
   const record: RunRecord = {
     id: `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     ...run,
@@ -2168,9 +2422,9 @@ async function addCollection(
   by: 'user' | 'agent',
 ): Promise<Collection> {
   const spec = collectionSpecFrom(input);
-  if (!trustedSite(siteOf(spec.url))) {
+  if (!siteEnabled(siteOf(spec.url))) {
     throw new Error(
-      `本站还没收藏：先在浏览器里收藏 ${siteOf(spec.url) || '这个站'}，才能建采集配方`,
+      `${memoryDisabledReason(siteOf(spec.url))}，才能建采集配方`,
     );
   }
   if (collections.length >= COLLECTIONS_MAX) {
@@ -2452,11 +2706,12 @@ function liveRecipes(site: string): Recipe[] {
  * the first: one successful run can be an accident (a one-off modal, a lucky
  * path), and an unverified path offered to the agent is worse than none.
  */
-function promoteIfEarned(recipe: Recipe): void {
-  if (recipe.status !== 'draft' || recipe.uses < 2) return;
+function promoteIfEarned(recipe: Recipe): boolean {
+  if (recipe.status !== 'draft' || recipe.uses < 2) return false;
   recipe.status = 'active';
   recipe.confirmedAt = Date.now();
   recipe.confirmedBy = 'repeat';
+  return true;
 }
 
 /**
@@ -2518,7 +2773,14 @@ async function stabilizeTarget(ctx: PluginContext, tid: string | undefined, sele
 }
 
 /**
- * Turn a successful browser_act into a recipe when the site is favorited.
+ * Turn a successful browser_act into a quick action (recipe).
+ *
+ * - Automatic mode (`explicit` false): first success is a silent candidate
+ *   (draft, never shown to the user or the agent); the second success makes it
+ *   active and the panel shows a dismissable notice.
+ * - Explicit user request (`explicit` true, agent passed a name): saved active
+ *   immediately — regardless of mode, as long as the site isn't paused/off.
+ *
  * Typed values become {{n}} placeholders — the next run usually wants
  * different input, and a recording of one search term is not an operation.
  */
@@ -2533,9 +2795,11 @@ async function recordRecipe(
   /** A recipe already credited for THIS run (the model named it); do not
    *  count the same execution twice. */
   creditedId?: string | null,
-): Promise<Recipe | null> {
+  explicit = false,
+): Promise<{ recipe: Recipe; created: boolean; becameActive: boolean } | null> {
   const origin = originOfUrl(url ?? '');
-  if (!origin || !trustedSite(siteOf(url ?? ''))) return null;
+  const recipeSite = siteOf(url ?? '');
+  if (!origin || !siteEnabled(recipeSite)) return null;
 
   const steps: RecipeStep[] = [];
   // Recorded values, so expectations can be made parameter-agnostic: an
@@ -2609,19 +2873,20 @@ async function recordRecipe(
   const existing = recipes.find((r) => r.origin === origin && recipeSignature(r.steps) === signature);
   const path = pathOf(url ?? '');
   if (existing) {
+    const wasActive = existing.status === 'active';
     // A success may teach a better expectation for the same steps. Keep the
     // previous version first — a silent overwrite is how a good recipe
     // becomes an untraceable one.
     if (recipeStepsKey(existing.steps) !== recipeStepsKey(steps)) {
-      existing.revisions = [
-        ...(existing.revisions ?? []),
-        {
-          at: Date.now(),
-          by: 'agent',
-          name: existing.name,
-          steps: existing.steps.map((s) => ({ ...s })),
-        },
-      ].slice(-NOTE_REVISIONS_MAX);
+      // Typed const, not an inline literal: the trailing .slice() would drop
+      // the assignment's contextual type and widen `by` to plain string.
+      const prior: RecipeRevision = {
+        at: Date.now(),
+        by: 'agent',
+        name: existing.name,
+        steps: existing.steps.map((s) => ({ ...s })),
+      };
+      existing.revisions = [...(existing.revisions ?? []), prior].slice(-NOTE_REVISIONS_MAX);
     }
     existing.steps = steps;
     if (existing.id !== creditedId) existing.uses += 1;
@@ -2630,9 +2895,19 @@ async function recordRecipe(
     delete existing.lastError;
     existing.paths = [path, ...existing.paths.filter((p) => p !== path)].slice(0, 3);
     if (name) existing.name = name;
-    promoteIfEarned(existing);
+    if (explicit && !wasActive) {
+      existing.status = 'active';
+      existing.confirmedAt = Date.now();
+      existing.confirmedBy = 'user';
+    } else {
+      promoteIfEarned(existing);
+    }
     await save(ctx, RECIPES_KEY, recipes, 'recipes');
-    return existing;
+    return {
+      recipe: existing,
+      created: false,
+      becameActive: !wasActive && existing.status === 'active',
+    };
   }
 
   const recipe: Recipe = {
@@ -2643,7 +2918,8 @@ async function recordRecipe(
     name: (name ?? '').trim() || (title ?? '此站操作').slice(0, 24),
     params,
     steps,
-    status: 'draft',
+    status: explicit ? 'active' : 'draft',
+    ...(explicit ? { confirmedAt: Date.now(), confirmedBy: 'user' as const } : {}),
     uses: 1,
     lastOk: Date.now(),
     failures: 0,
@@ -2655,7 +2931,7 @@ async function recordRecipe(
     recipes.splice(draftIndex >= 0 ? draftIndex : recipes.length - 1, 1);
   }
   await save(ctx, RECIPES_KEY, recipes, 'recipes');
-  return recipe;
+  return { recipe, created: true, becameActive: explicit };
 }
 
 /**
@@ -2793,7 +3069,7 @@ async function save(ctx: PluginContext, key: string, value: unknown, what: strin
 }
 
 async function loadState(ctx: PluginContext): Promise<void> {
-  const [h, f, c, s, r, n, rn, w, col] = await Promise.all([
+  const [h, f, c, s, r, n, rn, w, col, edges] = await Promise.all([
     readKey(ctx, HISTORY_KEY),
     readKey(ctx, FAVORITES_KEY),
     readKey(ctx, CLIPS_KEY),
@@ -2803,8 +3079,16 @@ async function loadState(ctx: PluginContext): Promise<void> {
     readKey(ctx, SITE_RUNS_KEY),
     readKey(ctx, WORKFLOWS_KEY),
     readKey(ctx, COLLECTIONS_KEY),
+    readKey(ctx, SITE_EDGES_KEY),
   ]);
-  if (Array.isArray(h)) history = h as HistoryEntry[];
+  if (Array.isArray(h)) {
+    history = (h as HistoryEntry[])
+      .filter((e) => e && typeof e.url === 'string')
+      .map((e) => ({
+        ...e,
+        url: isRecordable(e.url) ? sanitizeUrlForStorage(e.url) : e.url,
+      }));
+  }
   if (Array.isArray(f)) favorites = f as Favorite[];
   if (Array.isArray(r)) {
     // Rows written before site/paths existed still load: fill them in.
@@ -2875,6 +3159,15 @@ async function loadState(ctx: PluginContext): Promise<void> {
         return {
           id: String(x.id ?? ''),
           origin: String(x.origin ?? ''),
+          path: typeof (x as { path?: unknown }).path === 'string' ? String((x as { path?: string }).path) : '/',
+          route:
+            typeof (x as { route?: unknown }).route === 'string' && (x as { route?: string }).route
+              ? String((x as { route?: string }).route)
+              : routePatternPath(
+                  typeof (x as { path?: unknown }).path === 'string'
+                    ? String((x as { path?: string }).path)
+                    : '/',
+                ),
           site: String(x.site ?? '') || siteOf(String(x.origin ?? '')),
           text: String(x.text ?? ''),
           by: x.by === 'agent' ? ('agent' as const) : ('user' as const),
@@ -2981,6 +3274,17 @@ async function loadState(ctx: PluginContext): Promise<void> {
       .filter((x) => x.list.fields.length > 0)
       .slice(0, COLLECTIONS_MAX);
   }
+  if (Array.isArray(edges)) {
+    siteEdges = (edges as SiteEdge[])
+      .filter((e) => e && typeof e.from === 'string' && typeof e.to === 'string')
+      .map((e): SiteEdge => ({
+        ...e,
+        type: e.type === 'click' || e.type === 'direct' ? e.type : 'link',
+        count: Math.max(1, Number(e.count) || 1),
+        lastAt: Number(e.lastAt) || Date.now(),
+      }))
+      .slice(0, 400);
+  }
   // One-time starter recipes; applied ids make deletion permanent.
   await seedPresets(ctx);
   const settings = s as { private?: boolean; selPopup?: boolean } | undefined;
@@ -2998,8 +3302,10 @@ async function loadState(ctx: PluginContext): Promise<void> {
  * page, or an anchor jump on the page we are already on).
  */
 function recordVisit(url: string, title: string): HistoryEntry | null {
-  if (privateMode || !isRecordable(url)) return null;
-  const key = urlKey(url);
+  if (privateMode) return null;
+  const safe = sanitizeUrlForStorage(url);
+  if (!isRecordable(safe)) return null;
+  const key = urlKey(safe);
   const known = history.find((e) => e.url === key);
 
   if (key === lastRecordedKey) {
@@ -3039,9 +3345,10 @@ function pushUrl(ctx: PluginContext, url: string, title?: string, hostTabId?: st
     url,
     title: title ?? history.find((e) => e.url === urlKey(url))?.title ?? '',
     favorited: isFavorite(url),
-    // Site-level consent: one bookmark covers the whole registrable domain.
+    // Site experience consent: the memory switch (global mode + per-site
+    // pause), independent from bookmarks now.
     site,
-    siteTrusted: trustedSite(site),
+    siteTrusted: siteEnabled(site),
     siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length,
     private: privateMode,
   };
@@ -3117,6 +3424,158 @@ async function refreshTitle(ctx: PluginContext, tabId?: string): Promise<void> {
 }
 
 // ── Omnibox queries ──────────────────────────────────────────────────────
+
+interface SitePageEntry {
+  /** origin + route template — page TYPE identity. */
+  route: string;
+  /** Route template path (e.g. /orders/:id). */
+  routePattern: string;
+  /** Most recent concrete (sanitized) URL seen for this route. */
+  url: string;
+  /** origin + pathname without query/hash. */
+  canonicalUrl: string;
+  /** Sanitized query string of the most recent visit (page state). */
+  query: string;
+  title: string;
+  visits: number;
+  lastVisitedAt?: number;
+  sources: string[];
+  /** Progressive route graph: where this route was first/recently reached from. */
+  discoveredFrom?: string;
+  discoveredBy?: string;
+  navigationType?: 'click' | 'link' | 'direct';
+}
+
+/**
+ * Pages KNOWN for a site — visited history plus pages pinned by quick actions
+ * and read recipes, grouped by route template (so /orders/123 and /orders/456
+ * are one page type, while ?page=1 / ?page=2 keep their query state).
+ * Deliberately not a crawler/sitemap: routes never visited are absent, and
+ * edges between pages are only recorded from navigations actually observed.
+ */
+function sitePagesFor(site: string, limit = 40): SitePageEntry[] {
+  if (!site) return [];
+  const byRoute = new Map<string, SitePageEntry>();
+  const touch = (
+    rawUrl: string,
+    opts: { title?: string; visits?: number; lastVisitedAt?: number; source?: string } = {},
+  ): SitePageEntry | null => {
+    const raw = String(rawUrl || '').trim();
+    const route = routePatternOf(raw) || sanitizeUrlForStorage(raw);
+    if (!route) return null;
+    const safe = sanitizeUrlForStorage(raw);
+    const found = byRoute.get(route);
+    if (found) {
+      if (opts.visits) found.visits += opts.visits;
+      if (opts.lastVisitedAt && (!found.lastVisitedAt || opts.lastVisitedAt > found.lastVisitedAt)) {
+        found.lastVisitedAt = opts.lastVisitedAt;
+        found.url = safe;
+        found.canonicalUrl = canonicalUrlOf(raw);
+        found.query = queryStateOf(raw);
+        if (opts.title) found.title = opts.title;
+      }
+      if (!found.title && opts.title) found.title = opts.title;
+      if (opts.source && !found.sources.includes(opts.source)) found.sources.push(opts.source);
+      return found;
+    }
+    const entry: SitePageEntry = {
+      route,
+      routePattern: routePatternPath(raw),
+      url: safe,
+      canonicalUrl: canonicalUrlOf(raw),
+      query: queryStateOf(raw),
+      title: opts.title ?? '',
+      visits: opts.visits ?? 0,
+      ...(opts.lastVisitedAt ? { lastVisitedAt: opts.lastVisitedAt } : {}),
+      sources: opts.source ? [opts.source] : [],
+    };
+    byRoute.set(route, entry);
+    return entry;
+  };
+
+  for (const e of history) {
+    if (siteOf(e.url) !== site) continue;
+    touch(e.url, {
+      title: e.title,
+      visits: e.visits,
+      lastVisitedAt: e.lastVisitedAt,
+      source: '浏览',
+    });
+  }
+  for (const r of recipes) {
+    if (r.site !== site || r.status === 'draft') continue;
+    for (const p of r.paths ?? []) {
+      const path = p.startsWith('/') ? p : `/${p}`;
+      touch(`${r.origin}${path === '/' ? '' : path}`, { source: `快捷操作：${r.name}` });
+    }
+  }
+  for (const c of collections) {
+    if (c.site !== site) continue;
+    touch(c.url, { source: `快捷读取：${c.name}` });
+  }
+  // Attach the most recent observed navigation edge leading INTO each route.
+  for (const entry of byRoute.values()) {
+    const incoming = siteEdges
+      .filter((e) => e.to === entry.route)
+      .sort((a, b) => b.lastAt - a.lastAt)[0];
+    if (incoming) {
+      entry.discoveredFrom = incoming.from;
+      entry.navigationType = incoming.type;
+      if (incoming.by) entry.discoveredBy = incoming.by;
+    }
+  }
+  return [...byRoute.values()]
+    .sort(
+      (a, b) =>
+        (b.lastVisitedAt ?? 0) - (a.lastVisitedAt ?? 0) || a.route.localeCompare(b.route),
+    )
+    .slice(0, limit);
+}
+
+/** Record an observed page→page navigation as a progressive route edge. */
+async function recordSiteEdge(
+  ctx: PluginContext,
+  tabId: string,
+  prevUrl: string,
+  nextUrl: string,
+): Promise<void> {
+  if (!isRecordable(prevUrl) || !isRecordable(nextUrl)) return;
+  const from = routePatternOf(prevUrl);
+  const to = routePatternOf(nextUrl);
+  if (!from || !to || from === to) return;
+  const pending = recentTabAction.get(tabId);
+  const fresh = pending && Date.now() - pending.at < 10_000 ? pending : undefined;
+  let type: SiteEdge['type'] = 'link';
+  let by: string | undefined;
+  if (fresh) {
+    // The label stays: one click or navigate often produces several
+    // urlChanged events (redirects, hash hops) and all of them belong to
+    // that same action. A newer action simply overwrites the label.
+    if (fresh.kind === 'direct') type = 'direct';
+    else {
+      type = 'click';
+      by = fresh.label;
+    }
+  }
+  const existing = siteEdges.find(
+    (e) => e.from === from && e.to === to && e.type === type && (e.by || '') === (by || ''),
+  );
+  if (existing) {
+    existing.count += 1;
+    existing.lastAt = Date.now();
+  } else {
+    siteEdges.unshift({
+      from,
+      to,
+      type,
+      ...(by ? { by } : {}),
+      count: 1,
+      lastAt: Date.now(),
+    });
+    siteEdges = siteEdges.slice(0, 400);
+  }
+  await save(ctx, SITE_EDGES_KEY, siteEdges, 'site edges');
+}
 
 function searchOmnibox(query: string): { favorites: Favorite[]; history: HistoryEntry[] } {
   const tokens = tokensOf(query);
@@ -3488,6 +3947,126 @@ async function setSelPopup(ctx: PluginContext, on: boolean): Promise<void> {
 
 // ── Plugin ───────────────────────────────────────────────────────────────
 
+/**
+ * Structured telemetry attached to a tool result's `details.observability`.
+ * The host trace store whitelists these fields onto the session's tool span
+ * (site, tab, truncation, injected notes, recipe hints, sub-step timings).
+ * Page text and typed values never go here.
+ */
+interface BrowserToolTelemetry {
+  browser?: Record<string, unknown>;
+  ops?: Array<{ name: string; ms?: number; at?: number; meta?: string }>;
+}
+
+/** Tools that act on (or read) a page, so a site/tab label is meaningful. */
+const PAGE_SCOPED_TOOLS = new Set([
+  'browser_navigate',
+  'browser_get_state',
+  'browser_find',
+  'browser_click',
+  'browser_fill',
+  'browser_act',
+  'browser_hover',
+  'browser_select',
+  'browser_scroll',
+  'browser_evaluate',
+  'browser_walk',
+  'browser_screenshot',
+  'browser_upload',
+  'browser_show',
+  'browser_tab_list',
+  'browser_tab_open',
+  'browser_tab_switch',
+  'browser_tab_close',
+]);
+
+/** Count interactive-element lines in a snapshot (both known line shapes). */
+function countSnapshotElements(snapshot: string): number {
+  if (!snapshot) return 0;
+  let count = 0;
+  for (const line of snapshot.split('\n')) {
+    if (/ref=|^\[\d+\]/.test(line.trim())) count += 1;
+  }
+  return count;
+}
+
+function noteBrowserOp(
+  telemetry: BrowserToolTelemetry,
+  name: string,
+  ms: number,
+  meta?: string,
+): void {
+  (telemetry.ops ??= []).push({
+    name,
+    ms: Math.max(0, Math.round(ms)),
+    ...(meta ? { meta } : {}),
+  });
+}
+
+/** Fill the site/tab label from the conversation's tab mirror after the tool ran. */
+function finishBrowserTelemetry(
+  telemetry: BrowserToolTelemetry,
+  name: string,
+  params: Record<string, unknown>,
+  call: { sessionId?: string } | undefined,
+): void {
+  if (!PAGE_SCOPED_TOOLS.has(name)) {
+    if (telemetry.ops && telemetry.ops.length === 0) delete telemetry.ops;
+    return;
+  }
+  const sessionKey = call?.sessionId ?? null;
+  const tid = targetTabId(sessionKey, params?.tab);
+  const browser = (telemetry.browser ??= {});
+  if (!browser.tabId && tid) browser.tabId = tid;
+  if (!browser.site) {
+    const row = tid
+      ? bucketFor(bucketKey(sessionKey)).tabs.find((t) => t.id === tid)
+      : undefined;
+    const site = row?.url ? siteOf(row.url) : '';
+    if (site) browser.site = site;
+  }
+  if (Object.keys(browser).length === 0) delete telemetry.browser;
+  if (telemetry.ops && telemetry.ops.length === 0) delete telemetry.ops;
+}
+
+/**
+ * Return the handler's result with `details.observability` attached.
+ * Strings become normal text content blocks; object results (screenshots)
+ * keep their content and any existing details.
+ */
+type BrowserToolResult = {
+  content?: Array<Record<string, unknown>>;
+  details?: unknown;
+  card?: unknown;
+};
+
+function attachToolObservability(
+  result: unknown,
+  telemetry: BrowserToolTelemetry,
+): string | BrowserToolResult | undefined {
+  const hasBrowser = !!telemetry.browser && Object.keys(telemetry.browser).length > 0;
+  const hasOps = !!telemetry.ops && telemetry.ops.length > 0;
+  if (!hasBrowser && !hasOps) {
+    return result as string | undefined;
+  }
+  const observability = {
+    ...(hasBrowser ? { browser: telemetry.browser } : {}),
+    ...(hasOps ? { ops: telemetry.ops } : {}),
+  };
+  if (typeof result === 'string') {
+    return { content: [{ type: 'text', text: result }], details: { observability } };
+  }
+  if (result && typeof result === 'object') {
+    const obj = result as { details?: unknown } & Record<string, unknown>;
+    const details =
+      obj.details && typeof obj.details === 'object' && !Array.isArray(obj.details)
+        ? (obj.details as Record<string, unknown>)
+        : {};
+    return { ...obj, details: { ...details, observability } } as BrowserToolResult;
+  }
+  return result as undefined;
+}
+
 plugin({
   async onInit(ctx) {
     await ensureLoaded(ctx);
@@ -3691,13 +4270,44 @@ plugin({
         bindHostTab(hostTabId, engineId, sessionId);
         loadedHosts.add(hostTabId);
         const result = await openDisplayUrl(ctx, normalizeUrl(params.url), engineId);
-        if (result?.url) lastUrl = result.url;
         const row = bucketFor(key).tabs.find((x) => x.id === engineId);
-        if (row && result?.url) row.url = result.url;
+        if (result?.url) {
+          lastUrl = result.url;
+          // The address bar is the clearest "direct" navigation there is.
+          noteTabAction(engineId, result.url, 'direct');
+          const prevUrl = row?.url;
+          if (row) row.url = result.url;
+          if (prevUrl && prevUrl !== result.url) {
+            void recordSiteEdge(ctx, engineId, prevUrl, result.url).catch(() => {});
+          }
+        }
         if (row && result?.title) row.title = result.title;
         await syncHostTab(ctx, hostTabId);
         pushHostState(ctx, hostTabId);
         return { url: result?.url ?? '', title: result?.title ?? '' };
+      }
+      case 'find.search': {
+        const text = String(params.text ?? '');
+        if (!text) return { ok: true };
+        await ctx
+          .call('browser.findInPage', {
+            text,
+            forward: params.forward !== false,
+            findNext: params.findNext === true,
+            ...(hostEngine ? { tabId: hostEngine } : {}),
+          })
+          .catch(() => {});
+        return { ok: true };
+      }
+      case 'find.close': {
+        const action = params.keepSelection === true ? 'keepSelection' : 'clearSelection';
+        await ctx
+          .call('browser.stopFindInPage', {
+            action,
+            ...(hostEngine ? { tabId: hostEngine } : {}),
+          })
+          .catch(() => {});
+        return { ok: true };
       }
       case 'nav.back': {
         focusHostTab();
@@ -3932,8 +4542,9 @@ plugin({
           title: state?.title ?? '',
           favorited: isFavorite(state?.url ?? ''),
           site: stateSite,
-          siteTrusted: trustedSite(stateSite),
+          siteTrusted: siteEnabled(stateSite),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === stateSite).length,
+          notices,
           private: privateMode,
           selPopup,
           clips: clips.length,
@@ -3955,8 +4566,10 @@ plugin({
         const currentSite = siteOf(url);
         const currentOrigin = originOfUrl(url);
         const currentPath = pathOf(url);
+        // Silent first-success candidates (drafts) are internal: the panel
+        // only ever shows actions that are active or stale.
         const mine = recipes
-          .filter((r) => !currentSite || r.site === currentSite)
+          .filter((r) => (!currentSite || r.site === currentSite) && r.status !== 'draft')
           .sort(
             (x, y) =>
               Number(x.origin !== currentOrigin) - Number(y.origin !== currentOrigin) ||
@@ -4190,26 +4803,14 @@ plugin({
         }
         await save(ctx, FAVORITES_KEY, favorites, 'favorites');
         const site = siteOf(url);
-        const siteTrusted = trustedSite(site);
-        // Only removing the LAST bookmark of a site withdraws consent; the
-        // ledger goes with it. Notes/recipes stay as data behind the door.
-        if (!siteTrusted) {
-          const before = runLog.length;
-          runLog = runLog.filter((r) => siteOf(r.origin) !== site);
-          if (runLog.length !== before) {
-            await save(ctx, SITE_RUNS_KEY, runLog, 'site runs');
-            broadcast(ctx, 'ui.siteRunsChanged', { site });
-          }
-        }
-        // Two panels can be open on the same engine; both stars follow.
+        // Bookmarks are bookmarks again: site experience consent lives in the
+        // memory switch, so toggling the star never changes what the AI sees.
         broadcast(ctx, 'ui.favoritesChanged', { favorites });
-        // Refresh the toolbar even when another page's bookmark changed: site
-        // trust may have just been withdrawn, and the bolt must follow.
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
           favorited,
           site,
-          siteTrusted,
+          siteTrusted: siteEnabled(site),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length,
           url,
         };
@@ -4220,37 +4821,31 @@ plugin({
         favorites = favorites.filter((f) => urlKey(f.url) !== url);
         await save(ctx, FAVORITES_KEY, favorites, 'favorites');
         const site = siteOf(url);
-        const siteTrusted = trustedSite(site);
-        if (!siteTrusted) {
-          const before = runLog.length;
-          runLog = runLog.filter((r) => siteOf(r.origin) !== site);
-          if (runLog.length !== before) {
-            await save(ctx, SITE_RUNS_KEY, runLog, 'site runs');
-            broadcast(ctx, 'ui.siteRunsChanged', { site });
-          }
-        }
         broadcast(ctx, 'ui.favoritesChanged', { favorites });
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
           ok: true,
           site,
-          siteTrusted,
+          siteTrusted: siteEnabled(site),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length,
         };
       }
       case 'favorites.untrustSite': {
-        // Explicit withdrawal: remove every page bookmark under this site.
+        // Explicit action: remove every page bookmark under this site (which
+        // also turns off AI memory for it; the stored notes/recipes stay).
         const site = String(params.site ?? '').trim() || siteOf(String(params.url ?? lastUrl ?? ''));
         if (!site) throw new Error('missing site');
         const before = favorites.length;
         favorites = favorites.filter((f) => siteOf(f.url) !== site);
         await save(ctx, FAVORITES_KEY, favorites, 'favorites');
-        const runsBefore = runLog.length;
-        runLog = runLog.filter((r) => siteOf(r.origin) !== site);
-        if (runLog.length !== runsBefore) await save(ctx, SITE_RUNS_KEY, runLog, 'site runs');
         broadcast(ctx, 'ui.favoritesChanged', { favorites });
         pushUrl(ctx, lastUrl);
-        return { ok: true, site, removed: before - favorites.length, siteTrusted: false };
+        return { ok: true, site, removed: before - favorites.length };
+      }
+      case 'sitePages.list': {
+        const url = String(params.url ?? lastUrl ?? '');
+        const site = siteOf(url);
+        return { site, pages: sitePagesFor(site) };
       }
       case 'siteMemory.list': {
         // The panel asks for the page it shows; '' (a new tab) means nothing
@@ -4262,15 +4857,16 @@ plugin({
           notes: notesForSite(site),
           site,
           origin,
-          favorited: trustedSite(site),
-          siteTrusted: trustedSite(site),
+          favorited: isFavorite(url),
+          siteTrusted: siteEnabled(site),
+          siteEnabled: siteEnabled(site),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length,
         };
       }
       case 'siteMemory.add': {
         const url = String(params.url ?? lastUrl ?? '');
-        const note = await addSiteNote(ctx, url, String(params.text ?? ''), 'user');
-        return { ok: true, note };
+        const added = await addSiteNote(ctx, url, String(params.text ?? ''), 'user');
+        return { ok: true, note: added.note };
       }
       case 'siteMemory.update': {
         const note = await updateSiteNote(
@@ -4370,18 +4966,21 @@ plugin({
           .map((site) => {
             const fav = favorites.find((f) => siteOf(f.url) === site);
             const noteOrigin = siteNotes.find((n) => (n.site || siteOf(n.origin)) === site)?.origin;
+            const recipeOrigin = recipes.find((r) => r.site === site)?.origin;
             return {
-              origin: fav?.url ?? noteOrigin ?? `https://${site}`,
+              origin: fav?.url ?? noteOrigin ?? recipeOrigin ?? `https://${site}`,
               site,
-              favorited: trustedSite(site),
+              favorited: favorites.some((f) => siteOf(f.url) === site),
+              siteEnabled: siteEnabled(site),
               notes: notesForSite(site),
+              recipes: recipes
+                .filter((r) => r.site === site && r.status !== 'draft')
+                .sort((a, b) => b.lastOk - a.lastOk),
               runs: runLog.filter((r) => siteOf(r.origin) === site).slice(0, 10),
               collections: collections.filter((c) => c.site === site),
             };
           })
-          .sort(
-            (a, b) => Number(b.favorited) - Number(a.favorited) || a.site.localeCompare(b.site),
-          );
+          .sort((a, b) => a.site.localeCompare(b.site));
         return { sites, workflows, generatedAt: Date.now() };
       }
       /**
@@ -4400,13 +4999,20 @@ plugin({
         const found = collections
           .filter((c) => !currentSite || c.site === currentSite)
           .sort((a, b) => (b.lastOk ?? 0) - (a.lastOk ?? 0));
-        return { collections: found, site: currentSite };
+        return { collections: found, site: currentSite, siteEnabled: siteEnabled(currentSite) };
       }
       case 'collections.run': {
         const collection = collectionById(String(params.id ?? ''));
         if (!collection) return { ok: false, error: '采集配方已经不在了' };
-        if (!trustedSite(collection.site)) {
-          return { ok: false, locked: true, error: `本站还没收藏：收藏 ${collection.site} 后才能使用采集` };
+        // A run started by the user from the panel is always allowed; the AI
+        // may run it only where memory is enabled (not off, not paused).
+        const userInitiated = params.userInitiated === true;
+        if (!userInitiated && !siteEnabled(collection.site)) {
+          return {
+            ok: false,
+            locked: true,
+            error: `${memoryDisabledReason(collection.site)}，才能运行采集`,
+          };
         }
         const rawValues = params.values && typeof params.values === 'object' ? params.values : {};
         const values: Record<string, string> = {};
@@ -4443,22 +5049,67 @@ plugin({
       }
       case 'settings.setPrivate': {
         privateMode = params.private === true;
-        await save(ctx, SETTINGS_KEY, { private: privateMode, selPopup }, 'settings');
+        await persistSettings(ctx);
         broadcast(ctx, 'ui.settingsChanged', { private: privateMode, selPopup });
         return { private: privateMode };
       }
       case 'settings.setSelPopup': {
         await setSelPopup(ctx, params.on === true);
-        await save(ctx, SETTINGS_KEY, { private: privateMode, selPopup }, 'settings');
+        await persistSettings(ctx);
         broadcast(ctx, 'ui.settingsChanged', { private: privateMode, selPopup });
         return { selPopup };
+      }
+      case 'notices.dismiss': {
+        const id = String(params.id ?? '');
+        notices = notices.filter((n) => n.id !== id);
+        return { ok: true };
+      }
+      case 'notices.undo': {
+        const id = String(params.id ?? '');
+        const notice = notices.find((n) => n.id === id);
+        notices = notices.filter((n) => n.id !== id);
+        if (!notice) return { ok: false, error: '这条提示已经不存在了' };
+        if (notice.kind === 'recipe') {
+          const before = recipes.length;
+          recipes = recipes.filter((r) => r.id !== notice.targetId);
+          if (recipes.length !== before) {
+            await save(ctx, RECIPES_KEY, recipes, 'recipes');
+            broadcast(ctx, 'ui.recipesChanged', { recipes });
+          }
+        } else {
+          const before = siteNotes.length;
+          siteNotes = siteNotes.filter((n) => n.id !== notice.targetId);
+          if (siteNotes.length !== before) {
+            await save(ctx, SITE_NOTES_KEY, siteNotes, 'site memory');
+            broadcast(ctx, 'ui.siteMemoryChanged', { origin: '' });
+          }
+        }
+        if (lastUrl) pushUrl(ctx, lastUrl);
+        return { ok: true };
+      }
+      case 'sites.export': {
+        return {
+          json: JSON.stringify(
+            {
+              exportedAt: new Date().toISOString(),
+              notes: siteNotes,
+              recipes: recipes.filter((r) => r.status !== 'draft'),
+              collections,
+              workflows,
+              edges: siteEdges,
+            },
+            null,
+            2,
+          ),
+        };
       }
 
       default:
         throw new Error(
           `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, ` +
-            `state.get, omnibox.search, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, ` +
-            `sel.theme, settings.setPrivate, settings.setSelPopup, tabs.new, tabs.activate, tabs.close, ` +
+            `state.get, omnibox.search, sitePages.list, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, ` +
+            `sel.theme, settings.setPrivate, settings.setSelPopup, notices.dismiss, notices.undo, sites.export, find.search, find.close, ` +
+            `tabs.new, tabs.activate, tabs.close, ` +
             `challenge.openExternal, ` +
             `tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, ` +
             `siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, ` +
@@ -4471,7 +5122,14 @@ plugin({
   },
 
   async onHostEvent(event, data, ctx) {
-    const d = (data ?? {}) as { sessionId?: string | null; tabId?: string; url?: string };
+    // active/kind come from browser.challenge (anti-bot strip on/off).
+    const d = (data ?? {}) as {
+      sessionId?: string | null;
+      tabId?: string;
+      url?: string;
+      active?: boolean;
+      kind?: string;
+    };
     if (event === 'session.changed') {
       // The conversation on screen changed: mirror its bucket and repaint.
       panelSession = d.sessionId ?? null;
@@ -4529,6 +5187,42 @@ plugin({
       }
       return;
     }
+    if (event === 'browser.loading') {
+      await ensureLoaded(ctx);
+      const tabId = String(d.tabId ?? '');
+      if (!tabId) return;
+      const loading = (d as { loading?: unknown }).loading === true;
+      loadingByEngine.set(tabId, loading);
+      const hostTab = hostOfEngine(tabId);
+      if (hostTab) ctx.send('browser', 'ui.loading', { loading }, hostTab);
+      return;
+    }
+    if (event === 'browser.findResult') {
+      await ensureLoaded(ctx);
+      const tabId = String(d.tabId ?? '');
+      const hostTab = tabId ? hostOfEngine(tabId) : undefined;
+      if (!hostTab) return;
+      const raw = d as { matches?: unknown; activeMatchOrdinal?: unknown; finalUpdate?: unknown };
+      ctx.send(
+        'browser',
+        'ui.findResult',
+        {
+          matches: Number(raw.matches) || 0,
+          activeMatchOrdinal: Number(raw.activeMatchOrdinal) || 0,
+          finalUpdate: raw.finalUpdate === true,
+        },
+        hostTab,
+      );
+      return;
+    }
+    if (event === 'browser.shortcut') {
+      await ensureLoaded(ctx);
+      const tabId = String(d.tabId ?? '');
+      const hostTab = tabId ? hostOfEngine(tabId) : undefined;
+      const action = String((d as { action?: unknown }).action ?? '');
+      if (hostTab && action) ctx.send('browser', 'ui.shortcut', { action }, hostTab);
+      return;
+    }
     if (event !== 'browser.urlChanged') return;
     await ensureLoaded(ctx);
     const tabId = String(d.tabId ?? '');
@@ -4547,6 +5241,34 @@ plugin({
       if (wasReading) void ctx.call('voice.stop', {}).catch(() => {});
     }
     if (/^about:blank/i.test(url)) {
+      // A brand-new engine tab fires its about:blank `did-navigate` asynchronously.
+      // If a real navigation already started (the address bar's nav.open), that
+      // stale event can arrive AFTER the page's own URL — clearing the mirror
+      // then would blank the toolbar while the page is visible. Verify the live
+      // engine URL before treating this as "back to the favorites page".
+      let liveUrl = '';
+      try {
+        const current = await ctx.call<{ url?: string }>('browser.getUrl', { tabId });
+        liveUrl = String(current?.url ?? '');
+      } catch {
+        /* engine gone — treat as blank */
+      }
+      if (liveUrl && !/^about:blank/i.test(liveUrl)) {
+        for (const b of tabBuckets.values()) {
+          const row = b.tabs.find((t) => t.id === tabId);
+          if (row) {
+            row.url = liveUrl;
+            break;
+          }
+        }
+        const liveHost = hostOfEngine(tabId);
+        if (liveHost) {
+          syncHostTab(ctx, liveHost);
+          if (liveHost === activeHostTab) lastUrl = liveUrl;
+          pushHostTabs(ctx, bucketKey(sessionOfHost(liveHost)));
+        }
+        return;
+      }
       // Back to the favorites page: clear the mirror row and the host tab
       // label, and do not record a visit.
       for (const b of tabBuckets.values()) {
@@ -4571,7 +5293,13 @@ plugin({
     for (const b of tabBuckets.values()) {
       const row = b.tabs.find((t) => t.id === tabId);
       if (row) {
+        // The engine keeps no history — the mirror row's old URL is the only
+        // known "from" page; use it before it is overwritten.
+        const prevUrl = row.url;
         row.url = url;
+        if (prevUrl && prevUrl !== url) {
+          void recordSiteEdge(ctx, tabId, prevUrl, url).catch(() => {});
+        }
         break;
       }
     }
@@ -4602,6 +5330,7 @@ plugin({
     const engineId = hostOfEngine(hostTabId);
     unbindHostTab(hostTabId);
     if (!engineId) return;
+    loadingByEngine.delete(engineId);
     await ctx.call('browser.closeTab', { tabId: engineId }).catch(() => {});
     for (const b of tabBuckets.values()) {
       b.tabs = b.tabs.filter((t) => t.id !== engineId);
@@ -4614,6 +5343,20 @@ plugin({
   },
 
   async onTool(name, params, ctx, call) {
+    const telemetry: BrowserToolTelemetry = { ops: [] };
+    const result = await handleTool(name, params, ctx, call, telemetry);
+    finishBrowserTelemetry(telemetry, name, params, call);
+    return attachToolObservability(result, telemetry);
+  },
+});
+
+async function handleTool(
+  name: string,
+  params: Record<string, unknown>,
+  ctx: PluginContext,
+  call: { sessionId?: string; workspaceId?: string } | undefined,
+  telemetry: BrowserToolTelemetry,
+): Promise<unknown> {
     // A tool can run before the panel has ever asked for anything (a fresh
     // process, an agent-only conversation). Storage-backed tools must not see
     // an empty world in that window.
@@ -4651,6 +5394,7 @@ plugin({
         // Open on the conversation's focused tab; create one when it has none
         // (a fresh conversation's first navigate is its first tab).
         const tab = tid ? { id: tid } : await ensureTab(ctx, bucketKey(sessionKey));
+        telemetry.browser = { ...(telemetry.browser ?? {}), tabId: tab.id };
         let result: {
           url?: string;
           title?: string;
@@ -4658,10 +5402,12 @@ plugin({
           /** Set when the page rendered but no load-finished event arrived. */
           slowMs?: number;
         };
+        const loadStartedAt = Date.now();
         try {
           result = await ctx.call('browser.navigate', { url, tabId: tab.id }, {
             timeoutMs: NAVIGATE_TIMEOUT_MS,
           });
+          noteBrowserOp(telemetry, 'browser.load', Date.now() - loadStartedAt);
         } catch (error) {
           // The host names Chromium's net error; the panel and the agent read
           // Chinese. See zhError for the mapping.
@@ -4675,7 +5421,17 @@ plugin({
         // Keep the mirror row in step (the urlChanged event does it too, but
         // the direct answer is here now).
         const row = bucketFor(bucketKey(sessionKey)).tabs.find((t) => t.id === tab.id);
-        if (row) row.url = finalUrl;
+        // Label BEFORE recording: recordSiteEdge reads the pending label
+        // synchronously, and the label also covers the redirect hops the
+        // host reports afterwards.
+        noteTabAction(tab.id, finalUrl, 'direct');
+        if (row) {
+          const prevUrl = row.url;
+          row.url = finalUrl;
+          if (prevUrl && prevUrl !== finalUrl) {
+            void recordSiteEdge(ctx, tab.id, prevUrl, finalUrl).catch(() => {});
+          }
+        }
         await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
         const viaHost = hostOfEngine(tab.id);
         if (viaHost) syncHostTab(ctx, viaHost);
@@ -4693,13 +5449,16 @@ plugin({
         // which suppressed the card and told the agent to stop. Confirm with
         // the page itself: a password field, a login URL, or a login title.
         let pageState: { snapshot?: string } | null = null;
-        if (trustedSite(site) || result?.page?.authKind) {
+        if (siteEnabled(site) || result?.page?.authKind) {
+          const snapStartedAt = Date.now();
           try {
             pageState = await ctx.call<{ snapshot?: string }>('browser.getState', {
               tabId: tab.id,
             });
           } catch {
             // The page still loaded; auth/card are extras, never a reason to fail.
+          } finally {
+            noteBrowserOp(telemetry, 'browser.snapshot', Date.now() - snapStartedAt);
           }
         }
         const snapshot = String(pageState?.snapshot ?? '');
@@ -4721,16 +5480,23 @@ plugin({
         const effectiveAuth =
           hostAuth === 'captcha' ? 'captcha' : looksLikeLogin ? 'login' : null;
         // The page's actionable elements, so the agent can plan from the
-        // element list instead of paying for a full snapshot first. Trusted
-        // SITE only: one bookmark covers every subdomain of that platform.
+        // element list instead of paying for a full snapshot first. Only for
+        // sites where memory is enabled (memory switch + per-site pause).
         let card = '';
-        if (!effectiveAuth && pageState && trustedSite(site)) {
+        if (!effectiveAuth && pageState && siteEnabled(site)) {
           card = pageCardDigest(pageState.snapshot);
         }
-        // Long-term knowledge the user wrote for this site. Only favorited
-        // origins inject, and it is placed last so it is the freshest thing
+        // Long-term knowledge the user taught us for this site. Only enabled
+        // sites inject, and it is placed last so it is the freshest thing
         // in context when the agent starts working.
-        const memo = siteMemoryDigest(site, origin);
+        const memoStartedAt = Date.now();
+        const memo = siteMemoryDigest(site, origin, routePatternPath(finalUrl));
+        noteBrowserOp(
+          telemetry,
+          'browser.memory-inject',
+          Date.now() - memoStartedAt,
+          `${memo.ids.length} 条 · ${memo.text.length} 字`,
+        );
         const injectKey = `${sessionKey ?? ''}|${site}`;
         if (memo.ids.length) {
           // What this navigation put in front of the agent — the ledger ties a
@@ -4740,6 +5506,20 @@ plugin({
           // An empty navigation must not inherit an older page's context.
           lastInjected.delete(injectKey);
         }
+        telemetry.browser = {
+          ...(telemetry.browser ?? {}),
+          site,
+          ...(effectiveAuth ? { authKind: effectiveAuth } : {}),
+          ...(memo.ids.length
+            ? {
+                injectedNotes: {
+                  count: memo.ids.length,
+                  ids: memo.ids,
+                  chars: memo.text.length,
+                },
+              }
+            : {}),
+        };
         const compose = (body: string): string => {
           const parts = [head];
           if (body) parts.push(body);
@@ -4758,18 +5538,22 @@ plugin({
           );
         }
         const here = pathOf(finalUrl);
-        // Consent is site-level; recipes from a sibling subdomain are allowed
-        // but ranked behind same-origin ones. Nothing is offered after the
-        // last bookmark of the site is removed.
-        const nearby = (trustedSite(site) ? liveRecipes(site) : [])
+        // Site-level experience; recipes from a sibling subdomain are allowed
+        // but ranked behind same-origin ones. Nothing is offered when memory
+        // is off or this site is paused.
+        const nearby = (siteEnabled(site) ? liveRecipes(site) : [])
           .map((r) => ({
             r,
             rank: (r.origin === origin ? 0 : 10) + pathRank(r, here),
             from: r.origin === origin ? '' : `，录制于 ${r.origin.replace(/^https?:\/\//, '')}`,
           }))
           .sort((x, y) => x.rank - y.rank || y.r.lastOk - x.r.lastOk)
-          .slice(0, 5);
+          .slice(0, 3);
         if (nearby.length === 0) return compose('');
+        telemetry.browser = {
+          ...(telemetry.browser ?? {}),
+          recipeHints: nearby.map(({ r }) => r.name),
+        };
         const where = (rank: number): string => {
           const pathPart = rank >= 10 ? rank - 10 : rank;
           return pathPart === 0 ? '，本页' : pathPart === 1 ? '，同栏目' : '';
@@ -4871,19 +5655,35 @@ plugin({
       }
 
       case 'browser_get_state': {
+        const snapStartedAt = Date.now();
         const state = await ctx.call<{
           url?: string;
           title?: string;
           snapshot?: string;
         }>('browser.getState', tid ? { tabId: tid } : {});
+        const rawSnapshot = String(state?.snapshot ?? '');
+        const snapTruncated = rawSnapshot.length > SNAPSHOT_MAX_CHARS;
+        const snap = snapTruncated
+          ? `${rawSnapshot.slice(0, SNAPSHOT_MAX_CHARS)}\n…(快照已截断,要找具体元素用 browser_find)`
+          : rawSnapshot;
+        noteBrowserOp(
+          telemetry,
+          'browser.snapshot',
+          Date.now() - snapStartedAt,
+          `${rawSnapshot.length} 字${snapTruncated ? '（截断）' : ''}`,
+        );
+        telemetry.browser = {
+          site: siteOf(state?.url ?? ''),
+          truncated: snapTruncated,
+          observe: {
+            shown: countSnapshotElements(snap),
+            mode: snapTruncated ? 'truncated' : 'full',
+          },
+        };
         const lines = [
           `当前页面: ${state?.url ?? '(about:blank)'}${state?.title ? ` — ${state.title}` : ''}`,
         ];
-        if (state?.snapshot) {
-          const snap =
-            state.snapshot.length > SNAPSHOT_MAX_CHARS
-              ? `${state.snapshot.slice(0, SNAPSHOT_MAX_CHARS)}\n…(快照已截断,要找具体元素用 browser_find)`
-              : state.snapshot;
+        if (snap) {
           lines.push('', '可交互元素(引用 ref 可直接传给 browser_click / browser_fill):', snap);
         }
         return lines.join('\n');
@@ -4930,6 +5730,7 @@ plugin({
             }
           }
         }
+        const actStartedAt = Date.now();
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i] && typeof steps[i] === 'object' ? steps[i] : {};
           try {
@@ -4944,19 +5745,49 @@ plugin({
           }
         }
 
+        noteBrowserOp(
+          telemetry,
+          'browser.act',
+          Date.now() - actStartedAt,
+          `${steps.length} 步${failedAt >= 0 ? ` · 第 ${failedAt + 1} 步失败` : ''}`,
+        );
+        const stateStartedAt = Date.now();
         const state = await ctx.call<{ url?: string; title?: string; snapshot?: string }>(
           'browser.getState',
           tid ? { tabId: tid } : {},
+        );
+        const actRawSnapshot = String(state?.snapshot ?? '');
+        const actSnapTruncated = actRawSnapshot.length > SNAPSHOT_MAX_CHARS;
+        noteBrowserOp(
+          telemetry,
+          'browser.snapshot',
+          Date.now() - stateStartedAt,
+          `${actRawSnapshot.length} 字${actSnapTruncated ? '（截断）' : ''}`,
         );
         // When the model says it is running a saved recipe, that recipe's
         // health is updated: a success refreshes it, a failure counts toward
         // retirement (two consecutive failures hide it from the navigate hint).
         const recipeName = params.recipe ? String(params.recipe).trim() : '';
+        telemetry.browser = {
+          ...(telemetry.browser ?? {}),
+          site: siteOf(state?.url ?? ''),
+          steps: steps.length,
+          ...(failedAt >= 0 ? { failedStep: failedAt + 1 } : {}),
+          ...(recipeName ? { recipe: recipeName, recipeReplay: true } : {}),
+          truncated: actSnapTruncated,
+          observe: {
+            shown: countSnapshotElements(actRawSnapshot),
+            mode: actSnapTruncated ? 'truncated' : 'full',
+          },
+        };
         let creditedId: string | null = null;
         if (recipeName) {
           const currentOrigin = originOfUrl(state?.url ?? '');
           const known = recipes.find(
-            (r) => r.name === recipeName && (!currentOrigin || r.origin === currentOrigin),
+            (r) =>
+              r.name === recipeName &&
+              r.status !== 'draft' &&
+              (!currentOrigin || r.origin === currentOrigin),
           );
           // The model may CLAIM a recipe while improvising different steps.
           // Only a same-shape run is that recipe's health: otherwise an
@@ -4993,19 +5824,31 @@ plugin({
           }
         }
 
-        // A fully successful batch on a favorited site becomes a recipe; the
-        // user asked for that by favoriting, so nobody confirms it.
+        // A successful batch may become a quick action: automatic mode turns
+        // the second identical success active; a name passed by the agent
+        // (the user asked "记住这个流程") saves immediately. A newly-active
+        // action is announced once in the panel with an undo notice.
         if (failedAt < 0) {
-          await recordRecipe(
+          const explicitName = params.name ? String(params.name).trim() : '';
+          const recorded = await recordRecipe(
             ctx,
             steps,
             effects,
             state?.url,
-            params.name ? String(params.name) : undefined,
+            explicitName || undefined,
             state?.title,
             tid,
             creditedId,
+            Boolean(explicitName),
           );
+          if (recorded?.becameActive) {
+            pushSiteNotice(ctx, {
+              kind: 'recipe',
+              site: recorded.recipe.site,
+              text: recorded.recipe.name,
+              targetId: recorded.recipe.id,
+            });
+          }
         }
         // The failure ledger: what ran, what broke, and which memory was in
         // front of the agent when it did. The ids are context for a person,
@@ -5043,7 +5886,7 @@ plugin({
         }
         const hint =
           failedAt < 0
-            ? memoryLearningHint(sessionKey, siteOf(state?.url ?? ''), steps.length)
+            ? memoryLearningHint(sessionKey, siteOf(state?.url ?? ''), steps.length, pathOf(state?.url ?? ''))
             : '';
         return lines.join('\n') + hint;
       }
@@ -5051,13 +5894,15 @@ plugin({
       case 'browser_click': {
         const selector = String(params.selector ?? '').trim();
         if (!selector) throw new Error('missing selector');
-        const r = await ctx.call<{ clicked: boolean; effect?: string; error?: string }>('browser.click', {
+        const r = await ctx.call<{ clicked: boolean; effect?: string; error?: string; recoveredBy?: string; visionFallback?: VisionFallbackInfo }>('browser.click', {
           selector,
           ...(params.dialog === 'accept' ? { dialog: 'accept' } : {}),
           ...(sessionKey ? { sessionId: sessionKey } : {}),
           ...(tid ? { tabId: tid } : {}),
         });
-        return actionResult(`点击 "${selector}"`, r);
+        noteVisionFallback(telemetry, r);
+        if (tid && !r.error && r.clicked) noteTabAction(tid, `点击 "${selector}"`, 'click');
+        return actionResult(`点击 "${selector}"`, r, visionRecoveredNote(r));
       }
 
       case 'browser_upload': {
@@ -5078,33 +5923,36 @@ plugin({
       case 'browser_fill': {
         const selector = String(params.selector ?? '').trim();
         if (!selector) throw new Error('missing selector');
-        const r = await ctx.call<{ error?: string }>('browser.fill', {
+        const r = await ctx.call<{ error?: string; effect?: string; recoveredBy?: string; visionFallback?: VisionFallbackInfo }>('browser.fill', {
           selector,
           value: String(params.value ?? ''),
           ...(tid ? { tabId: tid } : {}),
         });
-        return actionResult(`填写 "${selector}"`, r);
+        noteVisionFallback(telemetry, r);
+        return actionResult(`填写 "${selector}"`, r, visionRecoveredNote(r));
       }
 
       case 'browser_hover': {
         const selector = String(params.selector ?? '').trim();
         if (!selector) throw new Error('missing selector');
-        const r = await ctx.call<{ hovered: boolean; error?: string }>('browser.hover', {
+        const r = await ctx.call<{ hovered: boolean; error?: string; recoveredBy?: string; visionFallback?: VisionFallbackInfo }>('browser.hover', {
           selector,
           ...(tid ? { tabId: tid } : {}),
         });
-        return actionResult(`悬停 "${selector}"`, r);
+        noteVisionFallback(telemetry, r);
+        return actionResult(`悬停 "${selector}"`, r, visionRecoveredNote(r));
       }
 
       case 'browser_select': {
         const selector = String(params.selector ?? '').trim();
         if (!selector) throw new Error('missing selector');
-        const r = await ctx.call<{ selected: boolean; error?: string }>('browser.select', {
+        const r = await ctx.call<{ selected: boolean; error?: string; effect?: string; recoveredBy?: string; visionFallback?: VisionFallbackInfo }>('browser.select', {
           selector,
           value: String(params.value ?? ''),
           ...(tid ? { tabId: tid } : {}),
         });
-        return actionResult(`在 "${selector}" 选中 "${params.value}"`, r);
+        noteVisionFallback(telemetry, r);
+        return actionResult(`在 "${selector}" 选中 "${params.value}"`, r, visionRecoveredNote(r));
       }
 
       case 'browser_scroll': {
@@ -5141,6 +5989,11 @@ plugin({
           { timeoutMs: NAVIGATE_TIMEOUT_MS },
         );
         const stepLines = r.steps.map((s, i) => `${i + 1}. 点击 "${s.text}"${s.ok === false ? ' ✗' : ''}`);
+        telemetry.browser = {
+          ...(telemetry.browser ?? {}),
+          site: siteOf(r.url ?? ''),
+          steps: r.steps.length,
+        };
         const head = r.reached ? `已到达目标 "${goal}"` : `未能到达目标 "${goal}"`;
         return [head, `当前: ${r.url ?? '?'}`, ...stepLines].join('\n');
       }
@@ -5162,6 +6015,54 @@ plugin({
       }
 
       // ── Where have we been, what did the user keep ──
+      case 'browser_site_pages': {
+        const rawUrl = String(params.url ?? '').trim();
+        const url = rawUrl ? normalizeUrl(rawUrl) : lastUrl;
+        const site = siteOf(url);
+        if (!site) {
+          return '还没有打开的网站：先用 browser_navigate 打开一个页面，或传 url。';
+        }
+        const query = String(params.query ?? '').trim().toLowerCase();
+        const tokens = tokensOf(query);
+        const all = sitePagesFor(site, 80).filter((p) =>
+          matchesQuery({ url: p.url, title: `${p.title} ${p.sources.join(' ')}` }, tokens),
+        );
+        if (all.length === 0) {
+          return (
+            `没有记录过 ${site} 的页面（只列访问过的、或在快捷操作/快捷读取里记过的页面，不爬整站）。` +
+            '需要没去过的页面时，用 browser_navigate 或站内搜索/菜单去找。'
+          );
+        }
+        const limit = Math.min(30, Math.max(1, Number(params.limit) || 20));
+        const lines = all.slice(0, limit).map((p, i) => {
+          const title = p.title || p.url.replace(/^https?:\/\//, '');
+          // Same route template seen with different ids/queries: show the
+          // pattern so the agent knows "/orders/123" also covers "/orders/456".
+          const pathOnly = p.url.replace(/^https?:\/\/[^/]+/, '');
+          const routeNote =
+            p.routePattern && p.routePattern !== pathOnly && p.visits > 1
+              ? `\n   同类页面（路由 ${p.routePattern}）也去过，换 id 直接改 url 即可`
+              : '';
+          const from =
+            p.discoveredFrom
+              ? `，从 ${p.discoveredFrom}${p.discoveredBy ? ` ${p.navigationType === 'click' ? `点${p.discoveredBy}` : ''}` : ''}过去`
+              : '';
+          const meta = [
+            p.lastVisitedAt ? `最近访问 ${formatWhen(p.lastVisitedAt)}` : '',
+            p.visits ? `访问 ${p.visits} 次` : '',
+            `${p.sources.join(' / ')}${from}`,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return `${i + 1}. ${title}\n   ${p.url}${routeNote}${meta ? `\n   ${meta}` : ''}`;
+        });
+        return (
+          `已记录页面 · ${site} · ${all.length} 个（访问过/经验里的页面，不是整站爬取）\n` +
+          lines.join('\n') +
+          (all.length > limit ? `\n…还有 ${all.length - limit} 个` : '')
+        );
+      }
+
       case 'browser_history_search': {
         const query = String(params.query ?? '').trim();
         const limit = clampLimit(params.limit, HISTORY_TOOL_LIMIT, 100);
@@ -5194,25 +6095,24 @@ plugin({
             site = recipes.filter((r) => r.site === wanted);
           }
         }
-        if (site.length === 0) {
-          return '还没有记录任何快捷操作。收藏一个站点并在上面成功执行一次 browser_act 后会自动记录。';
+        const visible = site.filter((r) => r.status !== 'draft');
+        if (visible.length === 0) {
+          return '还没有可用的快捷操作。同一个操作在本站成功做完两次后会自动保存；用户明确要求记住某个流程时也会立刻保存。';
         }
         return (
-          site
+          visible
             .map((r) => {
-              const stale = r.failures >= 2 ? ' [已失效]' : '';
-              const draft =
-                r.status === 'draft' ? ' [草稿：只成功过一次，等用户确认或再成功一次才启用]' : '';
+              const stale = r.failures >= 2 ? ' [已过时]' : '';
               // Which step broke last time: without it a retry is a blind guess.
               const broke = r.lastError
                 ? `\n  上次失败在第 ${r.lastError.step} 步：${r.lastError.message}（${formatWhen(
                     r.lastError.at,
-                  )}）；那一步多半已经变了，可以跳过它自己操作，或让用户修这条配方`
+                  )}）；那一步多半已经变了，可以跳过它自己操作，或让用户修这条快捷操作`
                 : '';
               return [
                 `${r.name}（${r.site || r.origin}，${r.paths && r.paths.length ? r.paths.join('、') + ' · ' : ''}${
                   r.steps.length
-                } 步，用过 ${r.uses} 次，上次成功 ${formatWhen(r.lastOk)}）${stale}${draft}`,
+                } 步，用过 ${r.uses} 次，上次成功 ${formatWhen(r.lastOk)}）${stale}`,
                 ...r.steps.map(
                   (st, i) =>
                     `  ${i + 1}. ${st.kind} ${prettyTarget(st.target)}${st.value ? ` = ${st.value}` : ''}${
@@ -5222,8 +6122,7 @@ plugin({
               ].join('\n') + broke;
             })
             .join('\n\n') +
-          '\n\n按 browser_act 的格式执行，把 {{n}} 换成这次的实际值；某一步的预期对不上就立刻停下、自己重新操作。' +
-          '标了「草稿」的不要自动执行：它只成功过一次，先让用户在面板里确认。'
+          '\n\n按 browser_act 的格式执行，把 {{n}} 换成这次的实际值；某一步的预期对不上就立刻停下、自己重新操作。'
         );
       }
 
@@ -5241,20 +6140,22 @@ plugin({
 
       case 'browser_favorites_list': {
         if (favorites.length === 0) {
-          return '用户还没有收藏任何网站(浏览器面板地址栏左边的星标按钮可以收藏)。';
+          return '用户还没有收藏任何网页(浏览器面板地址栏旁边的星标按钮可以收藏)。';
         }
         return favorites
           .map((f, i) => {
-            const count = liveNotes(originOfUrl(f.url)).length;
+            const count = liveNotes(siteOf(f.url)).length;
             return `${i + 1}. ${f.title || '(无标题)'}\n   ${f.url}${count ? ` · 本站记忆 ${count} 条` : ''}`;
           })
           .join('\n');
       }
 
       /**
-       * The user's own long-term writing about a site. This tool reads it, and
-       * writes ONLY on request ("记住……"): memory the model invents is
-       * worse than none, because it outlives the turn that invented it.
+       * Long-term memory for a site. Automatic mode lets the agent add
+       * facts on its own (the panel shows a notice with undo); other modes
+       * require the user to explicitly ask ("记住……"), and banking/payment
+       * sites never auto-save. User-written notes cannot be edited/deleted
+       * by the agent.
        */
       case 'browser_site_memory': {
         const action = String(params.action ?? 'list').trim();
@@ -5264,59 +6165,66 @@ plugin({
         if (!origin) throw new Error('还没有打开的网页：先 browser_navigate，或传 url');
         const site = siteOf(url) || origin;
         const mine = notesForSite(site);
-        const favorited = trustedSite(site);
+        const enabled = siteEnabled(site);
+        const availability = enabled
+          ? '（已收藏：导航到本站时会按页面挑相关的几条自动提供）'
+          : '（本站未收藏：不会提供给 AI，收藏后会恢复）';
 
         if (action === 'list') {
           if (mine.length === 0) {
             return (
-              `用户还没有给 ${site} 写过本站记忆。` +
-              (favorited
-                ? '可以在浏览器面板地址栏下拉的「本站记忆」里写；他明确让你记时，也可以用 action:"add" 记一条。'
-                : '（本站未收藏，写了暂时也不会提供给你。）')
+              `这个网站还没有记忆。` +
+              (enabled
+                ? '在成功操作后发现可验证的事实可以用 action:"add" 记一条（会自动生效，用户可撤销）。'
+                : availability)
             );
           }
           return (
-            `本站记忆 · ${site} · ${mine.length} 条` +
-            (favorited ? '（已收藏，导航到本站时会自动提供）' : '（本站未收藏，不会自动提供）') +
-            '\n' +
+            `本站记忆 · ${site} · ${mine.length} 条${availability}\n` +
             mine
               .map((n, i) => {
                 const state = n.suspect
-                  ? '（可疑：AI 报告与页面不符，暂停提供）'
+                  ? '（已暂停：页面和它不符，等用户核对）'
                   : n.enabled === false
                     ? '（已停用）'
-                    : n.verified === false
-                      ? '（待确认）'
-                      : '';
-                const by = n.by === 'agent' ? '（AI 记的）' : '';
-                return `${i + 1}. [${n.id}] ${n.text}${state}${by}`;
+                    : '';
+                const by = n.by === 'agent' ? '（AI 记的）' : '（用户记的）';
+                const where = `${String(n.origin ?? '').replace(/^https?:\/\//, '')}${
+                  n.path && n.path !== '/' ? n.path : ''
+                }`;
+                return `${i + 1}. [${n.id}] ${n.text}${by}${state}${where ? `（记于 ${where}）` : ''}`;
               })
               .join('\n') +
-            '\n\n这些是用户沉淀的长期知识，不是页面实时状态；与页面不符时以页面为准，用 dispute 报告哪条不对（它会被标为可疑、暂停提供）。' +
-            (mine.some((n) => n.verified === false)
-              ? '标着「待确认」的是你自己观察到、用户还没确认的，引用时要说明。'
-              : '')
+            '\n\n这些是长期记忆，不是页面实时状态；与页面不符时以页面为准，用 dispute 报告哪条不对（它会暂停提供，等用户核对）。'
           );
         }
         if (action === 'add') {
-          const note = await addSiteNote(ctx, url, String(params.text ?? ''), 'agent');
-          return (
-            `已记为待确认（${site}，第 ${mine.length + 1} 条）：${note.text}` +
-            (favorited
-              ? '。下次进入本站会带上，但标注为未确认；用户在面板里确认后才转正。'
-              : '。本站还没被收藏，收藏后才会带上。')
-          );
+          if (!enabled) {
+            return (
+              `这个网站（${site}）还没有收藏，AI 不能给它写记忆。` +
+              '请用户先点浏览器地址栏旁的 ★ 收藏这个网站；收藏后 AI 会自动记住它的用法。'
+            );
+          }
+          const added = await addSiteNote(ctx, url, String(params.text ?? ''), 'agent');
+          if (added.duplicate) {
+            const existing = added.note;
+            return (
+              `这条本站记忆已经存在 [${existing.id}]${existing.suspect ? '（当前因与页面不符被暂停，等用户核对）' : ''}：${existing.text}。没有重复添加。`
+            );
+          }
+          const note = added.note;
+          pushSiteNotice(ctx, { kind: 'note', site, text: note.text, targetId: note.id });
+          telemetry.browser = { ...(telemetry.browser ?? {}), site };
+          return `已记住（${site}）：${note.text}。用户可在浏览器面板「本站」里查看、修改或撤销。`;
         }
         if (action === 'update') {
           const id = String(params.id ?? '').trim();
           const target = mine.find((n) => n.id === id);
           if (!target) throw new Error(`本站没有这条记忆：${id || '（缺 id）'}`);
-          if (target.verified !== false) {
-            throw new Error(
-              '这条记忆用户已经确认过，只有用户自己能改；要修订就用 add 记一条新的候选，并在回复里说明',
-            );
+          if (target.by === 'user') {
+            throw new Error('这条记忆是用户自己写的，AI 不能改；要补充请 add 一条新的，并在回复里说明');
           }
-          if (target.suspect) throw new Error('这条记忆已被标为可疑，等用户在面板里处理');
+          if (target.suspect) throw new Error('这条记忆已暂停（页面和它不符），等用户在面板里核对');
           const note = await updateSiteNote(
             ctx,
             id,
@@ -5331,16 +6239,16 @@ plugin({
           if (!target) throw new Error(`本站没有这条记忆：${id || '（缺 id）'}`);
           const note = await disputeSiteNote(ctx, id, String(params.reason ?? ''), url);
           return (
-            `已把这条记忆标为可疑、暂停提供：${note.text}\n原因：${note.suspect?.reason}\n` +
-            '用户会在面板里确认或修正；现在请按页面实际情况自己操作，并在回复里说明。'
+            `已把这条记忆暂停提供：${note.text}\n原因：${note.suspect?.reason}\n` +
+            '用户会在面板里核对；现在请按页面实际情况自己操作，并在回复里说明。'
           );
         }
         if (action === 'remove') {
           const id = String(params.id ?? '').trim();
           const target = mine.find((n) => n.id === id);
           if (!target) throw new Error(`本站没有这条记忆：${id || '（缺 id）'}`);
-          if (target.verified !== false) {
-            throw new Error('这条记忆用户已经确认过，只有用户自己能删');
+          if (target.by === 'user') {
+            throw new Error('这条记忆是用户自己写的，AI 不能删');
           }
           const note = await removeSiteNote(ctx, id);
           return `已删除这条记忆：${note.text}`;
@@ -5433,10 +6341,10 @@ plugin({
                 const detailFields = c.detail
                   ? `，进前 ${c.detail.count} 条取 ${c.detail.fields.map((f) => f.key).join(' / ')}`
                   : '';
-                const locked = trustedSite(c.site) ? '' : ' [未授权：先收藏本站]';
+                const locked = siteEnabled(c.site) ? '' : ' [未收藏：先收藏本站]';
                 const status =
                   (c.failures >= 2
-                    ? ' [已失效]'
+                    ? ' [已过时]'
                     : c.lastError
                       ? ` [上次失败：${c.lastError.message}]`
                       : c.lastOk
@@ -5479,8 +6387,8 @@ plugin({
         if (action === 'run') {
           const collection = collectionById(String(params.id ?? ''));
           if (!collection) throw new Error('没有找到这个采集配方');
-          if (!trustedSite(collection.site)) {
-            return `采集「${collection.name}」属于 ${collection.site}，但这个站还没收藏。先请用户在浏览器里收藏该站，再运行。`;
+          if (!siteEnabled(collection.site)) {
+            return `采集「${collection.name}」属于 ${collection.site}，但这个站还没收藏。请用户先点地址栏旁的 ★ 收藏该站，再运行。`;
           }
           const rawValues = params.values && typeof params.values === 'object' ? params.values : {};
           const values: Record<string, string> = {};
@@ -5488,7 +6396,19 @@ plugin({
             values[k] = String((rawValues as Record<string, unknown>)[k] ?? '');
           }
           const tab = tid ? { id: tid } : await ensureTab(ctx, bucketKey(sessionKey));
+          const collectStartedAt = Date.now();
           const result = await runCollection(ctx, collection, tab.id, values);
+          noteBrowserOp(
+            telemetry,
+            'browser.collect',
+            Date.now() - collectStartedAt,
+            `${result.list.length} 行${result.details.length ? ` · ${result.details.length} 详情` : ''}`,
+          );
+          telemetry.browser = {
+            ...(telemetry.browser ?? {}),
+            site: collection.site,
+            tabId: tab.id,
+          };
           if (result.missing?.length) {
             return `采集「${collection.name}」还需要参数：${result.missing.join('、')}。把 values 传成 {\"${result.missing[0]}\": \"…\"} 再跑。`;
           }
@@ -5566,5 +6486,4 @@ plugin({
       default:
         throw new Error(`unknown tool: ${name}`);
     }
-  },
-});
+}

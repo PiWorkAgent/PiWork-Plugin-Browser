@@ -21,6 +21,7 @@ const HISTORY_KEY = 'history.entries';
 const FAVORITES_KEY = 'favorites.items';
 const CLIPS_KEY = 'clips.items';
 const SITE_NOTES_KEY = 'site.notes';
+const SETTINGS_KEY = 'settings';
 const RECIPES_KEY = 'recipes.items';
 const WORKFLOWS_KEY = 'workflows.items';
 const COLLECTIONS_KEY = 'collections.items';
@@ -746,47 +747,92 @@ check(
   JSON.stringify(store[FAVORITES_KEY]),
 );
 
-// ── site memory: favorites are the consent boundary ──
+// ── favorites = automatic memory for the site; unfavorited = first visit ──
 const SHOP = 'https://shop.example.com/orders';
 const SUB = 'https://search.shop.example.com/x';
 
-const noMem = await callTool('browser_site_memory', { url: SHOP, action: 'list' });
+const noFavList = await callTool('browser_site_memory', { url: SHOP, action: 'list' });
 check(
-  'site memory starts empty and says how to add one',
-  /还没有给/.test(noMem.content?.[0]?.text ?? ''),
-  noMem.content?.[0]?.text,
+  'an unfavorited site starts with no memory',
+  /这个网站还没有记忆/.test(noFavList.content?.[0]?.text ?? ''),
+  noFavList.content?.[0]?.text,
+);
+const noFavAdd = await callTool('browser_site_memory', {
+  url: SHOP,
+  action: 'add',
+  text: '收藏前乱记',
+});
+check(
+  'an unfavorited site refuses AI memory and asks the user to favorite it',
+  /还没有收藏/.test(noFavAdd.content?.[0]?.text ?? '') &&
+    !(store[SITE_NOTES_KEY] ?? []).length,
+  noFavAdd.content?.[0]?.text,
 );
 
-await panelRequest('m1', 'favorites.toggle', { url: SHOP, title: '商店后台' });
+const favShop = await panelRequest('m1', 'favorites.toggle', { url: SHOP, title: '商店后台' });
+check(
+  'favoriting a site turns its automatic memory on (site level)',
+  favShop?.result?.favorited === true && favShop?.result?.siteTrusted === true,
+  JSON.stringify(favShop?.result),
+);
+
+const noticeMark = panelSent.length;
 const memAdd = await callTool('browser_site_memory', {
   url: SHOP,
   action: 'add',
   text: '  公司电商后台，订单入口在左侧导航 Orders  ',
 });
 check(
-  "the agent's add stores one normalized, pending sentence",
-  /已记为待确认/.test(memAdd.content?.[0]?.text ?? '') &&
+  "on a favorited site the agent's add stores one normalized, immediately active sentence with its page scope",
+  /已记住（example\.com）/.test(memAdd.content?.[0]?.text ?? '') &&
     Array.isArray(store[SITE_NOTES_KEY]) &&
     store[SITE_NOTES_KEY][0].text === '公司电商后台，订单入口在左侧导航 Orders' &&
-    store[SITE_NOTES_KEY][0].by === 'agent',
+    store[SITE_NOTES_KEY][0].by === 'agent' &&
+    store[SITE_NOTES_KEY][0].verified === true &&
+    store[SITE_NOTES_KEY][0].path === '/orders',
   JSON.stringify(store[SITE_NOTES_KEY]),
+);
+check(
+  'a saved note pushes a panel notice with undo (ui.notice)',
+  panelSent
+    .slice(noticeMark)
+    .some((m) => m.event === 'ui.notice' && m.data?.kind === 'note' && m.data?.site === 'example.com'),
+  JSON.stringify(panelSent.slice(noticeMark)),
 );
 
 const memNav = await callTool('browser_navigate', { url: SHOP });
 check(
-  'navigating injects the note, labelled as an unconfirmed AI observation',
-  /【本站记忆 · 1 条，其中 1 条未确认/.test(memNav.content?.[0]?.text ?? '') &&
-    /订单入口在左侧导航 Orders（AI 观察，未确认）/.test(memNav.content?.[0]?.text ?? '') &&
+  'navigating a favorited site injects its note, labelled as AI-written',
+  /【本站记忆 · 1\/1 条/.test(memNav.content?.[0]?.text ?? '') &&
+    /订单入口在左侧导航 Orders（AI 记的）/.test(memNav.content?.[0]?.text ?? '') &&
     /以页面为准/.test(memNav.content?.[0]?.text ?? ''),
   memNav.content?.[0]?.text,
 );
-
 check(
-  'navigating a favorited site also carries a compact element card with refs',
+  'navigating a favorited site carries a compact element card with refs',
   /【本页速查/.test(memNav.content?.[0]?.text ?? '') &&
     /ref=\[1\]/.test(memNav.content?.[0]?.text ?? '') &&
     !/可交互元素\(引用 ref/.test(memNav.content?.[0]?.text ?? ''),
   memNav.content?.[0]?.text,
+);
+
+const navTelemetry = memNav.details?.observability;
+check(
+  'browser_navigate attaches trace telemetry (site, tab, injected notes, sub-step ops)',
+  navTelemetry?.browser?.site === 'example.com' &&
+    typeof navTelemetry?.browser?.tabId === 'string' &&
+    navTelemetry?.browser?.injectedNotes?.count === 1 &&
+    Array.isArray(navTelemetry?.browser?.injectedNotes?.ids) &&
+    navTelemetry?.browser?.injectedNotes.ids.length === 1 &&
+    Array.isArray(navTelemetry?.ops) &&
+    navTelemetry.ops.some((op) => op.name === 'browser.load') &&
+    navTelemetry.ops.some((op) => op.name === 'browser.memory-inject'),
+  JSON.stringify(navTelemetry),
+);
+check(
+  'browser_navigate telemetry never carries page text or note text',
+  !JSON.stringify(navTelemetry ?? {}).includes('订单入口在左侧导航'),
+  JSON.stringify(navTelemetry),
 );
 
 // A nav-heavy page must not fill the card with chrome and hide the content.
@@ -807,114 +853,145 @@ check(
 snapshotText = defaultSnapshot;
 
 const noteId = store[SITE_NOTES_KEY][0].id;
-check(
-  "the agent's add is stored as pending, not as fact",
-  store[SITE_NOTES_KEY][0].verified === false && store[SITE_NOTES_KEY][0].by === 'agent',
-  JSON.stringify(store[SITE_NOTES_KEY]),
-);
 
-// The agent may revise its OWN pending sentence.
-const pendingEdit = await callTool('browser_site_memory', {
+// The agent may revise its OWN sentence.
+const ownEdit = await callTool('browser_site_memory', {
   action: 'update',
   id: noteId,
   text: '公司电商后台：订单在左侧导航 Orders',
 });
 check(
-  'the agent can revise its own pending note',
-  /已更新记忆/.test(pendingEdit.content?.[0]?.text ?? '') &&
+  'the agent can revise its own note',
+  /已更新记忆/.test(ownEdit.content?.[0]?.text ?? '') &&
     store[SITE_NOTES_KEY][0].text === '公司电商后台：订单在左侧导航 Orders',
-  pendingEdit.content?.[0]?.text,
+  ownEdit.content?.[0]?.text,
 );
 
-// Confirmation is the panel's job: the user puts their name on it.
-await panelRequest('m2', 'siteMemory.update', { id: noteId, verified: true });
-const confirmedNav = await callTool('browser_navigate', { url: SHOP });
+// The panel can still hold user-written notes (old data) — the agent may not touch them.
+await panelRequest('m2', 'siteMemory.add', { url: SHOP, text: '导出默认只选已付款' });
+const userNoteId = store[SITE_NOTES_KEY].find((n) => n.by === 'user').id;
+const memList = await callTool('browser_site_memory', { url: SHOP });
 check(
-  'confirming in the panel drops the unconfirmed label from injection',
-  /【本站记忆 · 1 条，用户沉淀的长期知识】/.test(confirmedNav.content?.[0]?.text ?? '') &&
-    !/未确认/.test(confirmedNav.content?.[0]?.text ?? ''),
-  confirmedNav.content?.[0]?.text,
+  'list shows ids, provenance labels, page scope and the user-authored note',
+  new RegExp(`\\[${noteId}\\]`).test(memList.content?.[0]?.text ?? '') &&
+    /订单在左侧导航 Orders/.test(memList.content?.[0]?.text ?? '') &&
+    /（AI 记的）/.test(memList.content?.[0]?.text ?? '') &&
+    /导出默认只选已付款/.test(memList.content?.[0]?.text ?? '') &&
+    /（用户记的）/.test(memList.content?.[0]?.text ?? '') &&
+    /记于 shop\.example\.com\/orders/.test(memList.content?.[0]?.text ?? '') &&
+    store[SITE_NOTES_KEY].some((n) => n.by === 'user' && n.verified === true),
+  memList.content?.[0]?.text,
 );
 
-// A confirmed note is the user's: the agent may neither overwrite nor delete it.
-const confirmedEdit = await callTool('browser_site_memory', {
+const userEdit = await callTool('browser_site_memory', {
   action: 'update',
-  id: noteId,
+  id: userNoteId,
   text: 'AI 偷偷覆盖',
 }).catch((e) => ({ error: e.message }));
 check(
-  'the agent cannot overwrite a confirmed note',
-  /用户已经确认/.test(confirmedEdit.error ?? '') && store[SITE_NOTES_KEY][0].text !== 'AI 偷偷覆盖',
-  JSON.stringify(confirmedEdit),
+  'the agent cannot overwrite a user-written note',
+  /用户自己写/.test(userEdit.error ?? '') &&
+    store[SITE_NOTES_KEY].find((n) => n.id === userNoteId).text === '导出默认只选已付款',
+  JSON.stringify(userEdit),
 );
-const confirmedDel = await callTool('browser_site_memory', { action: 'remove', id: noteId }).catch((e) => ({
+const userDel = await callTool('browser_site_memory', { action: 'remove', id: userNoteId }).catch((e) => ({
   error: e.message,
 }));
 check(
-  'the agent cannot delete a confirmed note',
-  /用户已经确认/.test(confirmedDel.error ?? '') && store[SITE_NOTES_KEY].length === 1,
-  JSON.stringify(confirmedDel),
+  'the agent cannot delete a user-written note',
+  /用户自己写/.test(userDel.error ?? '') && store[SITE_NOTES_KEY].length === 2,
+  JSON.stringify(userDel),
 );
 
 // A paused note stays on file but stops being injected.
 await panelRequest('m3', 'siteMemory.update', { id: noteId, enabled: false });
 const offNav = await callTool('browser_navigate', { url: SHOP });
 check(
-  'a paused note is not injected',
-  !/【本站记忆/.test(offNav.content?.[0]?.text ?? '') && store[SITE_NOTES_KEY].length === 1,
+  'a paused note is not injected (the other active note still is)',
+  !/订单在左侧导航 Orders/.test(offNav.content?.[0]?.text ?? '') &&
+    /导出默认只选已付款/.test(offNav.content?.[0]?.text ?? '') &&
+    store[SITE_NOTES_KEY].length === 2,
   offNav.content?.[0]?.text,
 );
+await panelRequest('m5', 'siteMemory.update', { id: noteId, enabled: true });
 
-// Unfavoriting stops injection; the notes are the user's own writing and stay.
-await panelRequest('m4', 'favorites.toggle', { url: SHOP });
+// Unfavoriting turns memory off for the site (data stays); favoriting back restores it.
+await panelRequest('m6', 'favorites.toggle', { url: SHOP });
 const unfavNav = await callTool('browser_navigate', { url: SHOP });
 const unfavList = await callTool('browser_site_memory', { url: SHOP, action: 'list' });
+const unfavState = await panelRequest('st3', 'state.get');
 check(
-  'unfavoriting stops injection (notes, card and recipes) but keeps the notes',
+  'unfavoriting stops injection (notes, card, hints) but keeps the data',
   !/【本站记忆/.test(unfavNav.content?.[0]?.text ?? '') &&
     !/【本页速查/.test(unfavNav.content?.[0]?.text ?? '') &&
     !/已记录的快捷操作/.test(unfavNav.content?.[0]?.text ?? '') &&
-    store[SITE_NOTES_KEY].length === 1 &&
-    /未收藏/.test(unfavList.content?.[0]?.text ?? ''),
-  unfavList.content?.[0]?.text,
-);
-
-const unfavSub = await callTool('browser_navigate', { url: SUB });
-const unfavState = await panelRequest('st3', 'state.get');
-check(
-  'removing the last bookmark withdraws the whole site, including subdomains',
-  !/【本站记忆/.test(unfavSub.content?.[0]?.text ?? '') &&
-    !/已记录的快捷操作/.test(unfavSub.content?.[0]?.text ?? '') &&
+    store[SITE_NOTES_KEY].length === 2 &&
+    /未收藏/.test(unfavList.content?.[0]?.text ?? '') &&
     unfavState?.result?.siteTrusted === false,
-  JSON.stringify({ nav: unfavSub.content?.[0]?.text, state: unfavState?.result }),
+  JSON.stringify({ text: unfavNav.content?.[0]?.text, trusted: unfavState?.result?.siteTrusted }),
 );
+const unfavAdd2 = await callTool('browser_site_memory', {
+  url: SHOP,
+  action: 'add',
+  text: '取消收藏后乱记',
+});
+check(
+  'an unfavorited site refuses new memory',
+  /还没有收藏/.test(unfavAdd2.content?.[0]?.text ?? '') && store[SITE_NOTES_KEY].length === 2,
+  unfavAdd2.content?.[0]?.text,
+);
+await panelRequest('m6b', 'favorites.toggle', { url: SHOP, title: '商店后台' });
+
+// Permission is site-level, but note injection is page/subdomain scoped.
+const siblingAdd = await callTool('browser_site_memory', {
+  url: SUB,
+  action: 'add',
+  text: '搜索页的筛选器在顶部',
+});
+const siblingNote = store[SITE_NOTES_KEY].find((n) => n.origin === 'https://search.shop.example.com');
+check(
+  'a note records the subdomain + page path where it was learned',
+  /已记住/.test(siblingAdd.content?.[0]?.text ?? '') &&
+    siblingNote?.path === '/x' &&
+    siblingNote?.site === 'example.com',
+  JSON.stringify(siblingNote),
+);
+const shopNav2 = await callTool('browser_navigate', { url: SHOP });
+check(
+  'opening one page does not pull in a sibling subdomain note',
+  /订单在左侧导航 Orders/.test(shopNav2.content?.[0]?.text ?? '') &&
+    !/搜索页的筛选器在顶部/.test(shopNav2.content?.[0]?.text ?? ''),
+  shopNav2.content?.[0]?.text,
+);
+const subNav = await callTool('browser_navigate', { url: SUB });
+check(
+  "opening the subdomain page gets its own note, not the other subdomain's",
+  /搜索页的筛选器在顶部/.test(subNav.content?.[0]?.text ?? '') &&
+    !/订单在左侧导航 Orders/.test(subNav.content?.[0]?.text ?? ''),
+  subNav.content?.[0]?.text,
+);
+const subState = await panelRequest('st1', 'state.get');
+check(
+  'the page is not bookmarked, but its site is enabled by the site-level bookmark',
+  subState?.result?.favorited === false &&
+    subState?.result?.siteTrusted === true &&
+    subState?.result?.site === 'example.com',
+  JSON.stringify(subState?.result),
+);
+await callTool('browser_site_memory', { url: SUB, action: 'remove', id: siblingNote.id });
 
 // Put the tab back on the recorded origin so the next act records there.
 await callTool('browser_navigate', { url: SHOP });
 
-// The panel writes as the user; re-enabling + re-favoriting restores injection.
-await panelRequest('m5', 'siteMemory.update', { id: noteId, enabled: true });
-await panelRequest('m6', 'favorites.toggle', { url: SHOP, title: '商店后台' });
-await panelRequest('m7', 'siteMemory.add', { url: SHOP, text: '导出默认只选已付款' });
-const memList = await callTool('browser_site_memory', { url: SHOP });
-check(
-  'list shows ids, edits and the user-authored note',
-  new RegExp(`\\[${noteId}\\]`).test(memList.content?.[0]?.text ?? '') &&
-    /订单在左侧导航 Orders/.test(memList.content?.[0]?.text ?? '') &&
-    /导出默认只选已付款/.test(memList.content?.[0]?.text ?? '') &&
-    store[SITE_NOTES_KEY].some((n) => n.by === 'user' && n.verified === true),
-  memList.content?.[0]?.text,
-);
-
-// ── learning offer: once per conversation+site, only when it can be acted on ──
+// ── learning offer: once per conversation+site on favorited sites ──
 const act1 = await callTool('browser_act', { steps: [{ click: '[1]' }, { click: '[1]' }] });
 check(
   'a successful multi-step run on a favorited site offers ONE fact to remember',
-  /本站已授权：如果这次操作里有一条/.test(act1.content?.[0]?.text ?? ''),
+  /本站已收藏：如果这次操作里有一条/.test(act1.content?.[0]?.text ?? ''),
   act1.content?.[0]?.text,
 );
 check(
-  'the first successful run records a DRAFT, not a live recipe',
+  'the first successful run records a hidden candidate (draft), not a live shortcut',
   (store[RECIPES_KEY] ?? []).length === 1 &&
     store[RECIPES_KEY][0].status === 'draft' &&
     store[RECIPES_KEY][0].uses === 1,
@@ -922,55 +999,61 @@ check(
 );
 const draftNav = await callTool('browser_navigate', { url: SHOP });
 check(
-  'a draft is never offered to the agent on navigation',
+  'a candidate is never offered to the agent on navigation',
   !/已记录的快捷操作/.test(draftNav.content?.[0]?.text ?? ''),
   draftNav.content?.[0]?.text,
 );
 const draftList = await callTool('browser_recipes', { origin: SHOP });
 check(
-  'the agent can see a draft but is told not to run it',
-  /\[草稿/.test(draftList.content?.[0]?.text ?? '') &&
-    /标了「草稿」的不要自动执行/.test(draftList.content?.[0]?.text ?? ''),
+  'candidates are hidden from the agent too (no draft concept exposed)',
+  /还没有可用的快捷操作/.test(draftList.content?.[0]?.text ?? '') &&
+    !/草稿/.test(draftList.content?.[0]?.text ?? ''),
   draftList.content?.[0]?.text,
 );
+const draftPanel = await panelRequest('rp0', 'recipes.list', { url: SHOP });
+check(
+  'candidates are hidden from the panel list as well',
+  (draftPanel?.result?.recipes ?? []).length === 0,
+  JSON.stringify(draftPanel?.result),
+);
 
+const noticeBeforeAct2 = panelSent.length;
 const act2 = await callTool('browser_act', { steps: [{ click: '[1]' }, { click: '[1]' }] });
 check(
-  'the offer does not repeat for the same conversation and site',
-  !/本站已授权：如果这次操作里有一条/.test(act2.content?.[0]?.text ?? ''),
+  'the learning offer does not repeat for the same conversation and site',
+  !/本站已收藏：如果这次操作里有一条/.test(act2.content?.[0]?.text ?? ''),
   act2.content?.[0]?.text,
 );
 check(
-  'a second identical success promotes the draft to active',
+  'a second identical success promotes the candidate to active',
   store[RECIPES_KEY][0].status === 'active' &&
     store[RECIPES_KEY][0].confirmedBy === 'repeat' &&
     store[RECIPES_KEY][0].uses === 2,
   JSON.stringify(store[RECIPES_KEY][0]),
 );
+check(
+  'a newly active shortcut pushes one panel notice with undo (ui.notice)',
+  panelSent
+    .slice(noticeBeforeAct2)
+    .some((m) => m.event === 'ui.notice' && m.data?.kind === 'recipe' && m.data?.site === 'example.com'),
+  JSON.stringify(panelSent.slice(noticeBeforeAct2)),
+);
 const liveNav = await callTool('browser_navigate', { url: SHOP });
 check(
-  'the promoted recipe is offered on navigation',
+  'the promoted shortcut is offered on navigation',
   /已记录的快捷操作/.test(liveNav.content?.[0]?.text ?? ''),
   liveNav.content?.[0]?.text,
 );
 
-// ── site-level consent: one bookmark covers sibling subdomains ──
-const subNav = await callTool('browser_navigate', { url: SUB });
+// A sibling subdomain gets the shortcut hint (recipes are site-level) but not
+// the other subdomain's notes.
+const subNav2 = await callTool('browser_navigate', { url: SUB });
 check(
-  'a sibling subdomain still gets the site memory and the recipe hint',
-  /【本站记忆/.test(subNav.content?.[0]?.text ?? '') &&
-    /来自 shop\.example\.com/.test(subNav.content?.[0]?.text ?? '') &&
-    /已记录的快捷操作/.test(subNav.content?.[0]?.text ?? '') &&
-    /录制于 shop\.example\.com/.test(subNav.content?.[0]?.text ?? ''),
-  subNav.content?.[0]?.text,
-);
-const subState = await panelRequest('st1', 'state.get');
-check(
-  'the page is not bookmarked, but its site is authorized',
-  subState?.result?.favorited === false &&
-    subState?.result?.siteTrusted === true &&
-    subState?.result?.site === 'example.com',
-  JSON.stringify(subState?.result),
+  'a sibling subdomain gets the site shortcut hint but not the other subdomain notes',
+  /已记录的快捷操作/.test(subNav2.content?.[0]?.text ?? '') &&
+    /录制于 shop\.example\.com/.test(subNav2.content?.[0]?.text ?? '') &&
+    !/订单在左侧导航 Orders/.test(subNav2.content?.[0]?.text ?? ''),
+  subNav2.content?.[0]?.text,
 );
 const subRunCalls = calls.length;
 const activeRecipe = store[RECIPES_KEY][0];
@@ -985,32 +1068,29 @@ check(
   JSON.stringify({ result: subRun?.result, recordedStart }),
 );
 
-// No offer while an unconfirmed note is already waiting for the user.
+// Unfavorited site: no automatic learning, no hints, no shortcut recorded.
 const SHOP2 = 'https://shop2.example.org/x';
+await callTool('browser_navigate', { url: SHOP2 });
+const act3 = await callTool('browser_act', { steps: [{ click: '[1]' }, { click: '[1]' }] });
+check(
+  'an unfavorited site gets no learning offer and records no shortcut',
+  !/本站已收藏：如果这次操作里有一条/.test(act3.content?.[0]?.text ?? '') &&
+    !(store[RECIPES_KEY] ?? []).some((r) => r.site === 'example.org'),
+  JSON.stringify(act3.content?.[0]?.text),
+);
 await panelRequest('m8', 'favorites.toggle', { url: SHOP2, title: '第二个站' });
 const pending2 = await callTool('browser_site_memory', {
   url: SHOP2,
   action: 'add',
   text: '列表每页 20 条',
 });
-const pending2Id = store[SITE_NOTES_KEY].find((n) => n.origin === 'https://shop2.example.org').id;
-await callTool('browser_navigate', { url: SHOP2 });
-const act3 = await callTool('browser_act', { steps: [{ click: '[1]' }, { click: '[1]' }] });
+const pending2Id = store[SITE_NOTES_KEY].find(
+  (n) => n.origin === 'https://shop2.example.org',
+).id;
 check(
-  'no offer while an unconfirmed note is already pending',
-  /已记为待确认/.test(pending2.content?.[0]?.text ?? '') &&
-    !/本站已授权：如果这次操作里有一条/.test(act3.content?.[0]?.text ?? ''),
-  act3.content?.[0]?.text,
-);
-
-// And none on a site the user did not favorite.
-const SHOP3 = 'https://unstarred.example.net/y';
-await callTool('browser_navigate', { url: SHOP3 });
-const act4 = await callTool('browser_act', { steps: [{ click: '[1]' }, { click: '[1]' }] });
-check(
-  'no offer on an unfavorited site',
-  !/本站已授权：如果这次操作里有一条/.test(act4.content?.[0]?.text ?? ''),
-  act4.content?.[0]?.text,
+  'favoriting the second site makes its memory writable too',
+  /已记住/.test(pending2.content?.[0]?.text ?? '') && !!pending2Id,
+  pending2.content?.[0]?.text,
 );
 
 // The user is the other way a draft becomes live.
@@ -1041,7 +1121,29 @@ check(
   shop4Nav.content?.[0]?.text,
 );
 
-// Explicit withdrawal removes every bookmark under one site, and only that site.
+// Explicit user ask ("记住这个流程"): naming the flow saves it immediately.
+const SHOP5 = 'https://shop5.example.edu/w';
+await panelRequest('m10b', 'favorites.toggle', { url: SHOP5, title: '第五个站' });
+await callTool('browser_navigate', { url: SHOP5 });
+const noticeExplicit = panelSent.length;
+const namedAct = await callTool('browser_act', {
+  name: '快捷流程测试',
+  steps: [{ click: '[1]' }, { click: '[1]' }],
+});
+const shop5Rec = store[RECIPES_KEY].find((r) => r.site === 'example.edu');
+check(
+  'naming a flow (user asked to remember it) saves an active shortcut immediately with a notice',
+  /已完成 2 步/.test(namedAct.content?.[0]?.text ?? '') &&
+    shop5Rec?.status === 'active' &&
+    shop5Rec?.confirmedBy === 'user' &&
+    shop5Rec?.name === '快捷流程测试' &&
+    panelSent
+      .slice(noticeExplicit)
+      .some((m) => m.event === 'ui.notice' && m.data?.kind === 'recipe' && m.data?.text === '快捷流程测试'),
+  JSON.stringify({ rec: shop5Rec, notices: panelSent.slice(noticeExplicit) }),
+);
+
+// Removing every bookmark under a site also turns its memory off, without deleting data.
 const MULTI1 = 'https://multi.example.co/x';
 const MULTI2 = 'https://other.multi.example.co/y';
 await panelRequest('u1', 'favorites.toggle', { url: MULTI1, title: '多页一' });
@@ -1050,13 +1152,13 @@ const multiBefore = store[FAVORITES_KEY].filter((f) => f.url.includes('multi.exa
 const untrust = await panelRequest('u3', 'favorites.untrustSite', { site: 'example.co' });
 const multiAfter = store[FAVORITES_KEY].filter((f) => f.url.includes('multi.example.co')).length;
 check(
-  'explicit site revocation removes every bookmark under that site',
+  'untrustSite removes every bookmark under that site',
   multiBefore === 2 && multiAfter === 0 && untrust?.result?.removed === 2 &&
     store[FAVORITES_KEY].length > 0,
   JSON.stringify({ multiBefore, multiAfter, result: untrust?.result }),
 );
 
-// A disputed pending note is paused, and the agent may not keep editing it.
+// A disputed note is paused, and the agent may not keep editing it.
 const disputedPending = await callTool('browser_site_memory', {
   url: SHOP2,
   action: 'dispute',
@@ -1071,14 +1173,13 @@ const editSuspect = await callTool('browser_site_memory', {
 }).catch((e) => ({ error: e.message }));
 const shop2Nav = await callTool('browser_navigate', { url: SHOP2 });
 check(
-  'a disputed pending note is paused and the agent cannot keep editing it',
-  /已把这条记忆标为可疑/.test(disputedPending.content?.[0]?.text ?? '') &&
-    /可疑/.test(editSuspect.error ?? '') &&
+  'a disputed note is paused and the agent cannot keep editing it',
+  /已把这条记忆暂停提供/.test(disputedPending.content?.[0]?.text ?? '') &&
+    /已暂停/.test(editSuspect.error ?? '') &&
     !/【本站记忆/.test(shop2Nav.content?.[0]?.text ?? ''),
   JSON.stringify(editSuspect),
 );
 
-const userNoteId = store[SITE_NOTES_KEY].find((n) => n.by === 'user').id;
 await panelRequest('m9', 'siteMemory.remove', { id: userNoteId });
 await callTool('browser_site_memory', { url: SHOP2, action: 'remove', id: pending2Id });
 check(
@@ -1125,9 +1226,9 @@ const disputedNav = await callTool('browser_navigate', { url: SHOP });
 const disputedList = await callTool('browser_site_memory', { url: SHOP, action: 'list' });
 check(
   'a disputed note is marked suspect and stops being injected',
-  /已把这条记忆标为可疑/.test(disputed.content?.[0]?.text ?? '') &&
+  /已把这条记忆暂停提供/.test(disputed.content?.[0]?.text ?? '') &&
     !/【本站记忆/.test(disputedNav.content?.[0]?.text ?? '') &&
-    /可疑/.test(disputedList.content?.[0]?.text ?? '') &&
+    /已暂停：页面和它不符/.test(disputedList.content?.[0]?.text ?? '') &&
     store[SITE_NOTES_KEY][0].suspect?.reason === '页面上的订单入口已经移到右侧',
   disputedList.content?.[0]?.text,
 );
@@ -1138,7 +1239,7 @@ check(
   'resolving clears suspect, re-verifies and resumes injection',
   !store[SITE_NOTES_KEY][0].suspect &&
     store[SITE_NOTES_KEY][0].verified === true &&
-    /【本站记忆 · 1 条/.test(resolvedNav.content?.[0]?.text ?? ''),
+    /【本站记忆 · 1\/1 条/.test(resolvedNav.content?.[0]?.text ?? ''),
   resolvedNav.content?.[0]?.text,
 );
 
@@ -1241,8 +1342,8 @@ check(
 
 const overview = await panelRequest('ov1', 'memory.overview');
 check(
-  'the memory center overview carries sites, notes and workflows',
-  (overview?.result?.sites ?? []).some((s) => s.notes.length >= 1 && s.favorited) &&
+  'the all-sites overview carries sites, notes and workflows',
+  (overview?.result?.sites ?? []).some((s) => s.notes.length >= 1 && s.siteEnabled) &&
     (overview?.result?.workflows ?? []).length === 1,
   JSON.stringify(overview?.result && {
     sites: overview.result.sites.map((s) => [s.site, s.notes.length]),
@@ -1392,7 +1493,7 @@ const badList = await callTool('browser_collect', { action: 'list' });
 check(
   'two empty runs mark a collection stale and say why',
   store[COLLECTIONS_KEY].find((c) => c.id === badId).failures === 2 &&
-    /已失效/.test(badList.content?.[0]?.text ?? '') &&
+    /已过时/.test(badList.content?.[0]?.text ?? '') &&
     /列表一条也没取到/.test(bad2.content?.[0]?.text ?? ''),
   bad2.content?.[0]?.text,
 );
@@ -1640,6 +1741,48 @@ check(
 );
 
 check('every capability call carried a method and params', calls.every((c) => typeof c.method === 'string'));
+
+// ── dedupe, per-page learning, and the visited-pages list ──
+const notesBeforeDup = store[SITE_NOTES_KEY].length;
+const dupAdd = await callTool('browser_site_memory', {
+  url: SHOP,
+  action: 'add',
+  text: '公司电商后台：订单在左侧导航 Orders',
+});
+check(
+  'adding an identical fact does not duplicate it',
+  /已经存在/.test(dupAdd.content?.[0]?.text ?? '') &&
+    store[SITE_NOTES_KEY].length === notesBeforeDup,
+  dupAdd.content?.[0]?.text,
+);
+
+const sitePages = await callTool('browser_site_pages', { url: SHOP });
+const sitePagesQuery = await callTool('browser_site_pages', { url: SHOP, query: 'orders' });
+check(
+  'browser_site_pages lists recorded pages for the site only (no crawl)',
+  /已记录页面 · example\.com/.test(sitePages.content?.[0]?.text ?? '') &&
+    /shop\.example\.com\/orders/.test(sitePages.content?.[0]?.text ?? '') &&
+    !/never-visited/.test(sitePages.content?.[0]?.text ?? '') &&
+    /shop\.example\.com\/orders/.test(sitePagesQuery.content?.[0]?.text ?? ''),
+  sitePages.content?.[0]?.text,
+);
+const panelPages = await panelRequest('sp1', 'sitePages.list', { url: SHOP });
+check(
+  'the panel can list the same recorded pages',
+  panelPages?.ok === true &&
+    Array.isArray(panelPages.result.pages) &&
+    panelPages.result.pages.some((p) => p.url.includes('shop.example.com/orders')),
+  JSON.stringify(panelPages?.result?.pages?.slice(0, 3)),
+);
+
+// A different page on the same favorited site gets its own learning offer.
+await callTool('browser_navigate', { url: 'https://shop.example.com/other' });
+const otherPageAct = await callTool('browser_act', { steps: [{ click: '[1]' }, { click: '[1]' }] });
+check(
+  'a new page on a favorited site can offer a fact again (per page, not per session)',
+  /本站已收藏：如果这次操作里有一条/.test(otherPageAct.content?.[0]?.text ?? ''),
+  otherPageAct.content?.[0]?.text,
+);
 
 // ── backend restart: a live engine tab, an empty mirror ──
 // A plugin backend restart does not touch the host's browser engine — engine

@@ -95,8 +95,30 @@
         }
       },
       {
+        "name": "browser_site_pages",
+        "description": "List the pages already known for a site: pages visited in this browser plus pages recorded by shortcut actions and read recipes (grouped by registrable domain). This is NOT a crawl or a full sitemap — routes never visited are absent; use browser_navigate or the site's own search/menu to discover new ones. Use it when the user says \"上次那个设置页\" / \"我之前在那个站处理过的页面\" and you need the URL.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Any page or site URL; defaults to the current page."
+            },
+            "query": {
+              "type": "string",
+              "description": "Optional words matched against page title, URL and source (e.g. \"设置\", \"orders\")."
+            },
+            "limit": {
+              "type": "number",
+              "description": "Maximum pages to return (default 20, max 30)."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
         "name": "browser_recipes",
-        "description": "List recorded shortcut operations (recipes) for this SITE (registrable domain, so subdomains are included): the steps, what each step was expected to do, how often it ran, when it last worked, and — after a failed run — which step broke and why. After navigating to a site that mentions saved operations, read them here and run the steps with browser_act.",
+        "description": "List the saved shortcut actions (recipes) for this site: the steps, what each step expected, how often it ran, when it last worked, and — after a failed run — which step broke and why. Only active or stale actions are listed; silent first-success candidates and the draft concept are internal. After navigating to a site that mentions saved actions, read them here and run the steps with browser_act(recipe:\"<name>\").",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -128,7 +150,7 @@
       },
       {
         "name": "browser_favorites_list",
-        "description": "List the sites the user starred in the browser panel. Use it to resolve \"打开我常用的那个网站\" into a real URL, or to see which sites the user cares about before navigating. A site with notes shows its memory count.",
+        "description": "List the web pages the user bookmarked (★) in the browser panel. Favoriting a site is also the switch that lets the AI automatically remember and learn that site (its whole registrable domain + subdomains); an unfavorited site is treated like a first visit (no memory reading/writing, no collections). Use it to resolve \"打开我常用的那个网站\" into a real URL, or to see which sites the user wants the AI to learn.",
         "inputSchema": {
           "type": "object",
           "properties": {},
@@ -137,7 +159,7 @@
       },
       {
         "name": "browser_site_memory",
-        "description": "Read or edit the user's long-term memory for a site: what the site is for, where things live, what to avoid. The user writes these in the browser panel; browser_navigate already injects them for favorited sites. Use action \"list\" to read them before complex work. Action \"add\" stores ONE sentence when the user asks you to remember something, or when a finished multi-step run on a favorited site taught you a verifiable fact — it is created as PENDING and only becomes confirmed knowledge when the user approves it in the panel; unconfirmed notes are injected with an explicit (AI 观察，未确认) label. If the page contradicts a note, use action \"dispute\" with that note's id and a reason: the note is paused as 可疑 and the user decides; do not edit or delete around it. You may update / remove only your own unconfirmed notes: a note the user confirmed is theirs, and editing it is refused. Never write memory on your own initiative beyond that, and never treat memory as live page state: the page wins, and you tell the user which note is wrong.",
+        "description": "Read or edit the long-term memory for a site (facts learned while operating it: what the site is for, where things live, what not to touch). Memory belongs to the favorited site as a whole, but each note remembers the subdomain + page path where it was learned; browser_navigate injects only the notes most relevant to the page being opened. Use action \"list\" before complex work. On a FAVORITED site the AI may add ONE verifiable, useful fact after a successful operation — it is saved immediately and shown to the user in the browser panel with one-click undo, labelled \"AI 记的\". On a site that is NOT favorited, memory is off (like a first visit): add returns guidance telling you to ask the user to bookmark it; do not write. If the page contradicts a note, use action \"dispute\" with its id and a reason: the note pauses until the user reviews it; do not edit or delete around it. You may update / remove only notes you wrote yourself (`AI 记的`); notes the user wrote (`你记的`) are refused. Never treat memory as live page state: the page wins, and you tell the user which note is wrong.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -184,7 +206,13 @@
           "properties": {
             "action": {
               "type": "string",
-              "enum": ["list", "add", "update", "remove", "mark"],
+              "enum": [
+                "list",
+                "add",
+                "update",
+                "remove",
+                "mark"
+              ],
               "description": "list (default) reads; add / update / remove change the routines; mark records a run's outcome."
             },
             "id": {
@@ -214,7 +242,9 @@
                     "description": "Optional saved recipe name to use on that site."
                   }
                 },
-                "required": ["text"],
+                "required": [
+                  "text"
+                ],
                 "additionalProperties": false
               }
             },
@@ -232,13 +262,19 @@
       },
       {
         "name": "browser_collect",
-        "description": "Run a saved deterministic reading recipe (a collection): open a fixed URL, extract named fields from a list, and optionally open the first few items to extract detail fields. Returns ONLY the stored fields as compact data — never a page snapshot — so recurring reads cost almost nothing and need no re-analysis. The URL may contain {{name}} placeholders; pass values on run so one recipe works for every keyword. Use it for stable, structured pages read repeatedly (a trending list, a dashboard, a table). Create one only after verifying selectors on the live page with browser_evaluate, and run it once after adding to prove it works. Health: two failed runs mark it stale; fix with update or remove it. Read-only: it navigates and extracts, never clicks or submits.",
+        "description": "Run a saved deterministic reading recipe (a collection): open a fixed URL, extract named fields from a list, and optionally open the first few items to extract detail fields. Returns ONLY the stored fields as compact data — never a page snapshot — so recurring reads cost almost nothing and need no re-analysis. The URL may contain {{name}} placeholders; pass values on run so one recipe works for every keyword. Use it for stable, structured pages read repeatedly (a trending list, a dashboard, a table). Create one only after verifying selectors on the live page with browser_evaluate, and run it once after adding to prove it works. Health: two failed runs mark it stale; fix with update or remove it. A collection belongs to a favorited site; a site that is not favorited refuses to add or run it (unfavorited sites are treated like a first visit with no memory/collection). Read-only: it navigates and extracts, never clicks or submits.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "action": {
               "type": "string",
-              "enum": ["list", "add", "update", "remove", "run"],
+              "enum": [
+                "list",
+                "add",
+                "update",
+                "remove",
+                "run"
+              ],
               "description": "list (default) reads the saved recipes; add / update / remove manage them; run executes one and returns its data."
             },
             "id": {
@@ -247,7 +283,9 @@
             },
             "values": {
               "type": "object",
-              "additionalProperties": { "type": "string" },
+              "additionalProperties": {
+                "type": "string"
+              },
               "description": "For run: fills the {{name}} placeholders in the collection URL, e.g. {\"关键词\":\"AI\"}. Missing values are reported, not guessed."
             },
             "name": {
@@ -285,7 +323,9 @@
                         "description": "\"text\" (default), \"href\", or an attribute name."
                       }
                     },
-                    "required": ["key"],
+                    "required": [
+                      "key"
+                    ],
                     "additionalProperties": false
                   }
                 },
@@ -294,7 +334,9 @@
                   "description": "Rows to return at most (1–50, default 20)."
                 }
               },
-              "required": ["fields"],
+              "required": [
+                "fields"
+              ],
               "additionalProperties": false
             },
             "detail": {
@@ -321,7 +363,9 @@
                         "type": "string"
                       }
                     },
-                    "required": ["key"],
+                    "required": [
+                      "key"
+                    ],
                     "additionalProperties": false
                   }
                 },
@@ -334,7 +378,10 @@
                   "description": "How many of the first rows to open (1–5, default 3)."
                 }
               },
-              "required": ["urlField", "fields"],
+              "required": [
+                "urlField",
+                "fields"
+              ],
               "additionalProperties": false
             }
           },
@@ -483,7 +530,7 @@
       },
       {
         "name": "browser_act",
-        "description": "Run several browser steps in one call: click / fill / select / upload / hover / wait. Steps run in order and stop at the first failure; the result lists what each step did plus the page's CURRENT interactive snapshot — that snapshot is authoritative, so do NOT follow up with browser_get_state or browser_evaluate to confirm. Use it for sequences you can already see on the page (fill every field, then submit). Do NOT batch a step whose target only appears after an earlier one — click that first, look, then batch the rest. A click that raises a confirm() follows the session permission mode (默认 → dismiss, 完全访问 → accept). On a favorited site a fully successful batch is saved as a recipe automatically; pass a short name for it. If you are following a saved recipe, pass recipe:\"<name>\" so its health is tracked.",
+        "description": "Run several browser steps in one call: click / fill / select / upload / hover / wait. Steps run in order and stop at the first failure; the result lists what each step did plus the page's CURRENT interactive snapshot — that snapshot is authoritative, so do NOT follow up with browser_get_state or browser_evaluate to confirm. Use it for sequences you can already see on the page (fill every field, then submit). Do NOT batch a step whose target only appears after an earlier one — click that first, look, then batch the rest. A click that raises a confirm() follows the session permission mode (默认 → dismiss, 完全访问 → accept). On a FAVORITED site a fully successful multi-step batch becomes a shortcut action after its SECOND successful run (silently — the user gets one notice with undo, no confirmation is needed). When the user says \"记住这个流程 / 以后都这样做\", pass a short name to save it as a shortcut action immediately. If you are following a saved shortcut action, pass recipe:\"<name>\" so its health is tracked.",
         "inputSchema": {
           "type": "object",
           "properties": {

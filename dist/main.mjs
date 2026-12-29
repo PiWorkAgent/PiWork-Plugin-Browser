@@ -3139,14 +3139,15 @@ async function openDisplayUrl(ctx, url, tabId) {
 }
 __name(openDisplayUrl, "openDisplayUrl");
 var SNAPSHOT_MAX_CHARS = 8e3;
-var PAGE_CARD_MAX_LINES = 12;
-var PAGE_CARD_MAX_CHARS = 900;
+var PAGE_CARD_MAX_LINES = 10;
+var PAGE_CARD_MAX_CHARS = 800;
 var HISTORY_KEY = "history.entries";
 var FAVORITES_KEY = "favorites.items";
 var SETTINGS_KEY = "settings";
 var RECIPES_KEY = "recipes.items";
 var SITE_NOTES_KEY = "site.notes";
 var SITE_RUNS_KEY = "site.runs";
+var SITE_EDGES_KEY = "site.edges";
 var SITE_RUNS_MAX = 50;
 var INJECTION_TTL_MS = 30 * 6e4;
 var NOTE_REVISIONS_MAX = 10;
@@ -3163,10 +3164,10 @@ var COLLECT_ROWS_MAX = 50;
 var COLLECT_DETAIL_MAX = 5;
 var COLLECT_VALUE_MAX_CHARS = 600;
 var COLLECT_WAIT_MS = 8e3;
-var SITE_NOTE_MAX_CHARS = 240;
-var SITE_NOTES_MAX = 40;
-var SITE_NOTE_INJECT_MAX = 8;
-var SITE_NOTE_INJECT_CHARS = 700;
+var SITE_NOTE_MAX_CHARS = 1e3;
+var SITE_NOTES_MAX = 60;
+var SITE_NOTE_INJECT_MAX = 5;
+var SITE_NOTE_INJECT_CHARS = 1400;
 var HISTORY_MAX = 500;
 var OMNIBOX_RECENT = 8;
 var OMNIBOX_LIMIT = 30;
@@ -3480,6 +3481,7 @@ function bucketFor(key) {
 __name(bucketFor, "bucketFor");
 var hostToEngine = /* @__PURE__ */ new Map();
 var challengeByEngine = /* @__PURE__ */ new Map();
+var loadingByEngine = /* @__PURE__ */ new Map();
 var engineToHost = /* @__PURE__ */ new Map();
 var hostSession = /* @__PURE__ */ new Map();
 var activeHostTab = null;
@@ -3622,7 +3624,7 @@ function pushHostState(ctx, hostTabId) {
       title,
       favorited: isFavorite(url),
       site: siteOf(url),
-      siteTrusted: trustedSite(siteOf(url)),
+      siteTrusted: siteEnabled(siteOf(url)),
       siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === siteOf(url)).length,
       private: privateMode
     },
@@ -3630,6 +3632,7 @@ function pushHostState(ctx, hostTabId) {
   );
   const challengeKind = engineId ? challengeByEngine.get(engineId) ?? null : null;
   ctx.send("browser", "ui.challenge", { active: !!challengeKind, kind: challengeKind }, hostTabId);
+  ctx.send("browser", "ui.loading", { loading: !!(engineId && loadingByEngine.get(engineId)) }, hostTabId);
 }
 __name(pushHostState, "pushHostState");
 function pushHostTabs(ctx, key) {
@@ -3735,6 +3738,7 @@ var favorites = [];
 var recipes = [];
 var siteNotes = [];
 var runLog = [];
+var siteEdges = [];
 var workflows = [];
 var collections = [];
 var lastInjected = /* @__PURE__ */ new Map();
@@ -3742,6 +3746,14 @@ var memoryNudged = /* @__PURE__ */ new Set();
 var clips = [];
 var privateMode = false;
 var selPopup = false;
+var notices = [];
+var recentTabAction = /* @__PURE__ */ new Map();
+function noteTabAction(tabId, label, kind = "click") {
+  if (!tabId) return;
+  if (recentTabAction.size > 200) recentTabAction.clear();
+  recentTabAction.set(tabId, { label: label.slice(0, 120), kind, at: Date.now() });
+}
+__name(noteTabAction, "noteTabAction");
 var pollTimer = null;
 var pollTicks = 0;
 var injectTimer = null;
@@ -3763,6 +3775,21 @@ function actionResult(prefix, r, extra = "") {
   return `${prefix}\u6210\u529F${r.effect ? ` \xB7 ${r.effect}` : ""}${extra}`;
 }
 __name(actionResult, "actionResult");
+function noteVisionFallback(telemetry, r) {
+  const vf = r?.visionFallback;
+  if (!vf?.used) return;
+  noteBrowserOp(
+    telemetry,
+    "browser.vision-fallback",
+    vf.ms ?? 0,
+    vf.recovered ? "\u81EA\u52A8\u6062\u590D\u6210\u529F" : vf.retried ? "\u81EA\u52A8\u6062\u590D\u5931\u8D25" : "\u4EC5\u8BCA\u65AD"
+  );
+}
+__name(noteVisionFallback, "noteVisionFallback");
+function visionRecoveredNote(r) {
+  return r?.recoveredBy ? `\uFF08\u539F\u5B9A\u4F4D\u5931\u6548\uFF0C\u89C6\u89C9\u515C\u5E95\u9A8C\u8BC1\u540E\u81EA\u52A8\u6539\u7528 ${r.recoveredBy}\uFF09` : "";
+}
+__name(visionRecoveredNote, "visionRecoveredNote");
 async function runActStep(step, ctx, tid, sessionKey) {
   const tabArg = tid ? { tabId: tid } : {};
   if (typeof step.click === "string") {
@@ -3775,7 +3802,8 @@ async function runActStep(step, ctx, tid, sessionKey) {
       ...tabArg
     });
     if (r.error || !r.clicked) throw new Error(r.error ?? `\u70B9\u51FB "${selector}" \u5931\u8D25`);
-    return `\u70B9\u51FB "${selector}"${r.effect ? ` \xB7 ${r.effect}` : ""}`;
+    if (tid) noteTabAction(tid, `\u70B9\u51FB "${selector}"`, "click");
+    return `\u70B9\u51FB "${selector}"${r.effect ? ` \xB7 ${r.effect}` : ""}${visionRecoveredNote(r)}`;
   }
   if (step.fill && typeof step.fill === "object") {
     const f = step.fill;
@@ -3787,7 +3815,7 @@ async function runActStep(step, ctx, tid, sessionKey) {
       ...tabArg
     });
     if (r.error) throw new Error(r.error);
-    return `\u586B\u5199 "${selector}" = ${String(f.value ?? "")}${r.effect ? ` \xB7 ${r.effect}` : ""}`;
+    return `\u586B\u5199 "${selector}" = ${String(f.value ?? "")}${r.effect ? ` \xB7 ${r.effect}` : ""}${visionRecoveredNote(r)}`;
   }
   if (step.select && typeof step.select === "object") {
     const s = step.select;
@@ -3799,7 +3827,7 @@ async function runActStep(step, ctx, tid, sessionKey) {
       ...tabArg
     });
     if (r.error || !r.selected) throw new Error(r.error ?? `\u5728 "${selector}" \u9009\u4E2D\u5931\u8D25`);
-    return `\u5728 "${selector}" \u9009\u4E2D "${String(s.value ?? "")}"${r.effect ? ` \xB7 ${r.effect}` : ""}`;
+    return `\u5728 "${selector}" \u9009\u4E2D "${String(s.value ?? "")}"${r.effect ? ` \xB7 ${r.effect}` : ""}${visionRecoveredNote(r)}`;
   }
   if (step.upload && typeof step.upload === "object") {
     const u = step.upload;
@@ -3819,7 +3847,7 @@ async function runActStep(step, ctx, tid, sessionKey) {
       ...tabArg
     });
     if (r.error || !r.hovered) throw new Error(r.error ?? `\u60AC\u505C "${step.hover}" \u5931\u8D25`);
-    return `\u60AC\u505C "${step.hover}"`;
+    return `\u60AC\u505C "${step.hover}"${visionRecoveredNote(r)}`;
   }
   if (typeof step.wait === "number") {
     const ms = Math.min(Math.max(step.wait, 0), 5e3);
@@ -3880,6 +3908,72 @@ function pathOf(url) {
   }
 }
 __name(pathOf, "pathOf");
+var SENSITIVE_QUERY_KEY = /(^|[._-])(token|access_token|refresh_token|id_token|key|apikey|secret|password|passwd|pwd|sign|signature|sig|auth|authorization|session|sessionid|sid|ticket|credential|credentials|email|phone|mobile|tel|idcard|card|pay|payment|openid|state|nonce|code)([._-]|$)/i;
+function sanitizeUrlForStorage(raw) {
+  const input = String(raw ?? "").trim();
+  if (!input) return "";
+  try {
+    const u = new URL(input);
+    u.hash = "";
+    let changed = false;
+    const kept = new URLSearchParams();
+    for (const [k, v] of u.searchParams) {
+      if (SENSITIVE_QUERY_KEY.test(k)) changed = true;
+      else kept.append(k, v);
+    }
+    if (!changed) return urlKey(input);
+    u.search = kept.toString();
+    return u.toString();
+  } catch {
+    return urlKey(input);
+  }
+}
+__name(sanitizeUrlForStorage, "sanitizeUrlForStorage");
+function routePatternPath(pathOrUrl) {
+  let pathname = String(pathOrUrl || "/");
+  if (/^https?:\/\//i.test(pathname)) {
+    try {
+      pathname = new URL(pathname).pathname || "/";
+    } catch {
+    }
+  }
+  if (!pathname.startsWith("/")) pathname = `/${pathname}`;
+  const out = pathname.split("/").map((seg) => {
+    if (!seg) return seg;
+    if (/^\d+$/.test(seg)) return ":id";
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return ":id";
+    if (/^[0-9a-f]{16,}$/i.test(seg)) return ":id";
+    return seg;
+  }).join("/");
+  return out.startsWith("/") ? out : `/${out}`;
+}
+__name(routePatternPath, "routePatternPath");
+function routePatternOf(url) {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${routePatternPath(u.pathname)}`;
+  } catch {
+    return "";
+  }
+}
+__name(routePatternOf, "routePatternOf");
+function canonicalUrlOf(url) {
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname || "/"}`;
+  } catch {
+    return urlKey(url);
+  }
+}
+__name(canonicalUrlOf, "canonicalUrlOf");
+function queryStateOf(url) {
+  try {
+    return new URL(sanitizeUrlForStorage(url)).search;
+  } catch {
+    return "";
+  }
+}
+__name(queryStateOf, "queryStateOf");
 function pathRank(recipe, currentPath) {
   if (recipe.paths.includes(currentPath)) return 0;
   const seg = /* @__PURE__ */ __name((p) => p.split("/").filter(Boolean)[0] ?? "", "seg");
@@ -3887,10 +3981,29 @@ function pathRank(recipe, currentPath) {
   return 2;
 }
 __name(pathRank, "pathRank");
-function trustedSite(site) {
+function siteEnabled(site) {
   return !!site && favorites.some((f) => siteOf(f.url) === site);
 }
-__name(trustedSite, "trustedSite");
+__name(siteEnabled, "siteEnabled");
+function memoryDisabledReason(site) {
+  return `\u8FD9\u4E2A\u7F51\u7AD9\u8FD8\u6CA1\u6709\u6536\u85CF\uFF08\u70B9\u5730\u5740\u680F\u65C1\u7684 \u2605 \u6536\u85CF ${site || "\u5B83"} \u540E\u518D\u8BD5\uFF09`;
+}
+__name(memoryDisabledReason, "memoryDisabledReason");
+function pushSiteNotice(ctx, notice) {
+  const full = {
+    id: `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    at: Date.now(),
+    ...notice
+  };
+  notices = [full, ...notices].slice(0, 5);
+  broadcast(ctx, "ui.notice", full);
+  return full;
+}
+__name(pushSiteNotice, "pushSiteNotice");
+async function persistSettings(ctx) {
+  await save(ctx, SETTINGS_KEY, { private: privateMode, selPopup }, "settings");
+}
+__name(persistSettings, "persistSettings");
 function notesForSite(site) {
   return site ? siteNotes.filter((n) => (n.site || siteOf(n.origin)) === site) : [];
 }
@@ -3899,28 +4012,45 @@ function liveNotes(site) {
   return notesForSite(site).filter((n) => n.enabled !== false && !n.suspect);
 }
 __name(liveNotes, "liveNotes");
-function siteMemoryDigest(site, origin) {
+function pathSegment(path) {
+  return String(path || "/").split("/").filter(Boolean)[0] ?? "";
+}
+__name(pathSegment, "pathSegment");
+function noteRelevance(note, origin, currentUrlOrPath) {
+  if (note.origin !== origin) return 3;
+  const noteRoute = note.route || routePatternPath(note.path || "/");
+  const pageRoute = routePatternPath(currentUrlOrPath);
+  if (noteRoute === pageRoute) return 0;
+  const seg = pathSegment(pageRoute);
+  if (noteRoute === "/" || pageRoute === "/" || seg && pathSegment(noteRoute) === seg) return 1;
+  return 2;
+}
+__name(noteRelevance, "noteRelevance");
+function siteMemoryDigest(site, origin, currentPath) {
   const empty = { text: "", ids: [] };
-  if (!trustedSite(site)) return empty;
+  if (!siteEnabled(site)) return empty;
   const notes = liveNotes(site);
   if (notes.length === 0) return empty;
+  const ranked = notes.map((note, index) => ({ note, index, rel: noteRelevance(note, origin, currentPath) })).filter((item) => item.rel <= 2).sort(
+    (a, b) => a.rel - b.rel || (b.note.updatedAt || 0) - (a.note.updatedAt || 0) || a.index - b.index
+  );
+  if (ranked.length === 0) return empty;
   const shown = [];
   let used = 0;
-  for (const note of notes.slice(0, SITE_NOTE_INJECT_MAX)) {
+  for (const { note } of ranked) {
+    if (shown.length >= SITE_NOTE_INJECT_MAX) break;
     if (shown.length > 0 && used + note.text.length > SITE_NOTE_INJECT_CHARS) break;
     shown.push(note);
     used += note.text.length;
   }
   const rest = notes.length - shown.length;
-  const pending = notes.filter((n) => n.verified === false).length;
   return {
     ids: shown.map((n) => n.id),
-    text: `\u3010\u672C\u7AD9\u8BB0\u5FC6 \xB7 ${notes.length} \u6761${pending > 0 ? `\uFF0C\u5176\u4E2D ${pending} \u6761\u672A\u786E\u8BA4` : ""}\uFF0C\u7528\u6237\u6C89\u6DC0\u7684\u957F\u671F\u77E5\u8BC6\u3011
-` + shown.map((n) => {
-      const from = n.origin && n.origin !== origin ? `\uFF08\u6765\u81EA ${n.origin.replace(/^https?:\/\//, "")}\uFF09` : "";
-      return `- ${n.text}${from}${n.verified === false ? "\uFF08AI \u89C2\u5BDF\uFF0C\u672A\u786E\u8BA4\uFF09" : ""}`;
-    }).join("\n") + (rest > 0 ? `
-\uFF08\u53E6\u6709 ${rest} \u6761\uFF0C\u7528 browser_site_memory \u67E5\u770B\uFF09` : "") + "\n\u8FD9\u662F\u8BB0\u5FC6\uFF0C\u4E0D\u662F\u5F53\u524D\u9875\u9762\u7684\u5B9E\u65F6\u72B6\u6001\uFF1A\u4E0E\u9875\u9762\u4E0D\u7B26\u65F6\u4EE5\u9875\u9762\u4E3A\u51C6\uFF0C\u7528 browser_site_memory \u7684 dispute \u62A5\u544A\u54EA\u6761\u4E0D\u5BF9\uFF08\u5B83\u4F1A\u88AB\u6807\u4E3A\u53EF\u7591\u3001\u6682\u505C\u63D0\u4F9B\uFF09\u3002"
+    text: `\u3010\u672C\u7AD9\u8BB0\u5FC6 \xB7 ${shown.length}/${notes.length} \u6761\uFF0C\u6309\u5F53\u524D\u9875\u9762\u6311\u9009\u3011
+` + shown.map(
+      (n) => `- ${n.text}${n.by === "agent" ? "\uFF08AI \u8BB0\u7684\uFF09" : ""}`
+    ).join("\n") + (rest > 0 ? `
+\uFF08\u53E6\u6709 ${rest} \u6761\uFF0C\u4E0E\u672C\u9875\u5173\u8054\u8F83\u5C0F\uFF0C\u7528 browser_site_memory \u67E5\u770B\uFF09` : "") + "\n\u8FD9\u662F\u8BB0\u5FC6\uFF0C\u4E0D\u662F\u5F53\u524D\u9875\u9762\u7684\u5B9E\u65F6\u72B6\u6001\uFF1A\u4E0E\u9875\u9762\u4E0D\u7B26\u65F6\u4EE5\u9875\u9762\u4E3A\u51C6\uFF0C\u7528 browser_site_memory \u7684 dispute \u62A5\u544A\u54EA\u6761\u4E0D\u5BF9\uFF08\u5B83\u4F1A\u6682\u505C\u63D0\u4F9B\uFF0C\u7B49\u7528\u6237\u6838\u5BF9\uFF09\u3002"
   };
 }
 __name(siteMemoryDigest, "siteMemoryDigest");
@@ -3964,14 +4094,13 @@ ${clipped}` : clipped;
   return "\u3010\u672C\u9875\u901F\u67E5 \xB7 \u6309\u53EF\u64CD\u4F5C\u6027\u548C\u6B63\u6587\u5185\u5BB9\u6311\u9009\uFF0C\u4E0D\u662F\u6574\u9875\uFF1Bref \u53EF\u76F4\u63A5\u7528\u4E8E browser_click / browser_fill\uFF0C\u5B8C\u6574\u7ED3\u6784\u7528 browser_get_state\u3011\n" + body;
 }
 __name(pageCardDigest, "pageCardDigest");
-function memoryLearningHint(sessionKey, site, stepCount) {
-  if (stepCount < 2 || !site || !trustedSite(site)) return "";
-  if (notesForSite(site).some((n) => n.verified === false)) return "";
-  const key = `${sessionKey ?? ""}|${site}`;
+function memoryLearningHint(sessionKey, site, stepCount, pagePath = "/") {
+  if (stepCount < 2 || !site || !siteEnabled(site)) return "";
+  const key = `${sessionKey ?? ""}|${site}|${routePatternPath(pagePath || "/")}`;
   if (memoryNudged.has(key)) return "";
   if (memoryNudged.size > 1e3) memoryNudged.clear();
   memoryNudged.add(key);
-  return "\n\n\uFF08\u672C\u7AD9\u5DF2\u6388\u6743\uFF1A\u5982\u679C\u8FD9\u6B21\u64CD\u4F5C\u91CC\u6709\u4E00\u6761\u4E0B\u6B21\u80FD\u7701\u4E8B\u7684\u3001\u53EF\u9A8C\u8BC1\u7684\u4E8B\u5B9E\u2014\u2014\u5165\u53E3\u5728\u54EA\u3001\u5B57\u6BB5\u53EB\u4EC0\u4E48\u3001\u64CD\u4F5C\u540E\u9875\u9762\u600E\u4E48\u53D8\u2014\u2014\u53EF\u4EE5\u7528 browser_site_memory \u8BB0\u4E00\u6761\uFF0C\u7528\u6237\u5728\u9762\u677F\u91CC\u786E\u8BA4\u540E\u8F6C\u6B63\uFF1B\u5224\u65AD\u6027\u7684\u89C4\u77E9\u4E0D\u8981\u81EA\u5DF1\u5199\u3002\uFF09";
+  return "\n\n\uFF08\u672C\u7AD9\u5DF2\u6536\u85CF\uFF1A\u5982\u679C\u8FD9\u6B21\u64CD\u4F5C\u91CC\u6709\u4E00\u6761\u4E0B\u6B21\u80FD\u7701\u4E8B\u3001\u53EF\u9A8C\u8BC1\u7684\u4E8B\u5B9E\u2014\u2014\u5165\u53E3\u5728\u54EA\u3001\u5B57\u6BB5\u53EB\u4EC0\u4E48\u3001\u64CD\u4F5C\u540E\u9875\u9762\u600E\u4E48\u53D8\u2014\u2014\u53EF\u4EE5\u7528 browser_site_memory \u8BB0\u4E00\u6761\uFF0CAI \u4F1A\u81EA\u52A8\u8BB0\u4F4F\uFF08\u7528\u6237\u53EF\u5728\u6D4F\u89C8\u5668\u9762\u677F\u64A4\u9500\uFF09\uFF1B\u5224\u65AD\u6027\u7684\u89C4\u77E9\u4E0D\u8981\u81EA\u5DF1\u5199\u3002\uFF09";
 }
 __name(memoryLearningHint, "memoryLearningHint");
 function normalizeNoteText(input) {
@@ -3989,6 +4118,19 @@ async function addSiteNote(ctx, url, text, by) {
   const clean = normalizeNoteText(text);
   if (!clean) throw new Error("\u5199\u4E00\u53E5\u8FD9\u4E2A\u7F51\u7AD9\u7684\u7528\u9014\u6216\u6CE8\u610F\u4E8B\u9879");
   const mine = notesForSite(site);
+  const key = clean.toLowerCase();
+  const noteRoute = routePatternPath(url);
+  const duplicate = mine.find(
+    (n) => n.origin === origin && (n.route || routePatternPath(n.path || "/")) === noteRoute && n.text.trim().toLowerCase() === key
+  );
+  if (duplicate) {
+    duplicate.updatedAt = Date.now();
+    if (!duplicate.path) duplicate.path = pathOf(url);
+    if (!duplicate.route) duplicate.route = noteRoute;
+    await save(ctx, SITE_NOTES_KEY, siteNotes, "site memory");
+    broadcast(ctx, "ui.siteMemoryChanged", { origin: duplicate.origin });
+    return { note: duplicate, duplicate: true };
+  }
   if (mine.length >= SITE_NOTES_MAX) {
     throw new Error(`\u672C\u7AD9\u8BB0\u5FC6\u5DF2\u7ECF\u6709 ${SITE_NOTES_MAX} \u6761\uFF0C\u5148\u5220\u6389\u4E00\u4E9B\u518D\u8BB0`);
   }
@@ -3996,12 +4138,14 @@ async function addSiteNote(ctx, url, text, by) {
   const note = {
     id: newNoteId(),
     origin,
+    path: pathOf(url),
+    route: noteRoute,
     site,
     text: clean,
     by,
-    // A person's own sentence is confirmed by definition; the agent's is a
-    // proposal until the user confirms it in the panel.
-    verified: by === "user",
+    // Notes are visible immediately; `by` keeps the provenance label
+    // ("AI 记的" / "你记的") and controls who may edit them.
+    verified: true,
     createdAt: now,
     updatedAt: now,
     enabled: true
@@ -4009,7 +4153,7 @@ async function addSiteNote(ctx, url, text, by) {
   siteNotes = [note, ...siteNotes];
   await save(ctx, SITE_NOTES_KEY, siteNotes, "site memory");
   broadcast(ctx, "ui.siteMemoryChanged", { origin });
-  return note;
+  return { note, duplicate: false };
 }
 __name(addSiteNote, "addSiteNote");
 function pushRevision(note, by) {
@@ -4091,7 +4235,7 @@ async function restoreSiteNote(ctx, id, at) {
 }
 __name(restoreSiteNote, "restoreSiteNote");
 async function recordRun(ctx, run) {
-  if (!trustedSite(siteOf(run.origin))) return;
+  if (!siteEnabled(siteOf(run.origin))) return;
   const record = {
     id: `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     ...run
@@ -4329,9 +4473,9 @@ function collectionById(id) {
 __name(collectionById, "collectionById");
 async function addCollection(ctx, input, by) {
   const spec = collectionSpecFrom(input);
-  if (!trustedSite(siteOf(spec.url))) {
+  if (!siteEnabled(siteOf(spec.url))) {
     throw new Error(
-      `\u672C\u7AD9\u8FD8\u6CA1\u6536\u85CF\uFF1A\u5148\u5728\u6D4F\u89C8\u5668\u91CC\u6536\u85CF ${siteOf(spec.url) || "\u8FD9\u4E2A\u7AD9"}\uFF0C\u624D\u80FD\u5EFA\u91C7\u96C6\u914D\u65B9`
+      `${memoryDisabledReason(siteOf(spec.url))}\uFF0C\u624D\u80FD\u5EFA\u91C7\u96C6\u914D\u65B9`
     );
   }
   if (collections.length >= COLLECTIONS_MAX) {
@@ -4564,10 +4708,11 @@ function liveRecipes(site) {
 }
 __name(liveRecipes, "liveRecipes");
 function promoteIfEarned(recipe) {
-  if (recipe.status !== "draft" || recipe.uses < 2) return;
+  if (recipe.status !== "draft" || recipe.uses < 2) return false;
   recipe.status = "active";
   recipe.confirmedAt = Date.now();
   recipe.confirmedBy = "repeat";
+  return true;
 }
 __name(promoteIfEarned, "promoteIfEarned");
 function expectationGap(expect, actual, page) {
@@ -4603,9 +4748,10 @@ async function stabilizeTarget(ctx, tid, selector) {
   }
 }
 __name(stabilizeTarget, "stabilizeTarget");
-async function recordRecipe(ctx, rawSteps, effects, url, name, title, tid, creditedId) {
+async function recordRecipe(ctx, rawSteps, effects, url, name, title, tid, creditedId, explicit = false) {
   const origin = originOfUrl(url ?? "");
-  if (!origin || !trustedSite(siteOf(url ?? ""))) return null;
+  const recipeSite = siteOf(url ?? "");
+  if (!origin || !siteEnabled(recipeSite)) return null;
   const steps = [];
   const valueMap = [];
   let params = 0;
@@ -4662,16 +4808,15 @@ async function recordRecipe(ctx, rawSteps, effects, url, name, title, tid, credi
   const existing = recipes.find((r) => r.origin === origin && recipeSignature(r.steps) === signature);
   const path = pathOf(url ?? "");
   if (existing) {
+    const wasActive = existing.status === "active";
     if (recipeStepsKey(existing.steps) !== recipeStepsKey(steps)) {
-      existing.revisions = [
-        ...existing.revisions ?? [],
-        {
-          at: Date.now(),
-          by: "agent",
-          name: existing.name,
-          steps: existing.steps.map((s) => ({ ...s }))
-        }
-      ].slice(-NOTE_REVISIONS_MAX);
+      const prior = {
+        at: Date.now(),
+        by: "agent",
+        name: existing.name,
+        steps: existing.steps.map((s) => ({ ...s }))
+      };
+      existing.revisions = [...existing.revisions ?? [], prior].slice(-NOTE_REVISIONS_MAX);
     }
     existing.steps = steps;
     if (existing.id !== creditedId) existing.uses += 1;
@@ -4680,9 +4825,19 @@ async function recordRecipe(ctx, rawSteps, effects, url, name, title, tid, credi
     delete existing.lastError;
     existing.paths = [path, ...existing.paths.filter((p) => p !== path)].slice(0, 3);
     if (name) existing.name = name;
-    promoteIfEarned(existing);
+    if (explicit && !wasActive) {
+      existing.status = "active";
+      existing.confirmedAt = Date.now();
+      existing.confirmedBy = "user";
+    } else {
+      promoteIfEarned(existing);
+    }
     await save(ctx, RECIPES_KEY, recipes, "recipes");
-    return existing;
+    return {
+      recipe: existing,
+      created: false,
+      becameActive: !wasActive && existing.status === "active"
+    };
   }
   const recipe = {
     id: `r${Date.now().toString(36)}`,
@@ -4692,7 +4847,8 @@ async function recordRecipe(ctx, rawSteps, effects, url, name, title, tid, credi
     name: (name ?? "").trim() || (title ?? "\u6B64\u7AD9\u64CD\u4F5C").slice(0, 24),
     params,
     steps,
-    status: "draft",
+    status: explicit ? "active" : "draft",
+    ...explicit ? { confirmedAt: Date.now(), confirmedBy: "user" } : {},
     uses: 1,
     lastOk: Date.now(),
     failures: 0
@@ -4703,7 +4859,7 @@ async function recordRecipe(ctx, rawSteps, effects, url, name, title, tid, credi
     recipes.splice(draftIndex >= 0 ? draftIndex : recipes.length - 1, 1);
   }
   await save(ctx, RECIPES_KEY, recipes, "recipes");
-  return recipe;
+  return { recipe, created: true, becameActive: explicit };
 }
 __name(recordRecipe, "recordRecipe");
 function zhError(message) {
@@ -4822,7 +4978,7 @@ async function save(ctx, key, value, what) {
 }
 __name(save, "save");
 async function loadState(ctx) {
-  const [h, f, c, s, r, n, rn, w, col] = await Promise.all([
+  const [h, f, c, s, r, n, rn, w, col, edges] = await Promise.all([
     readKey(ctx, HISTORY_KEY),
     readKey(ctx, FAVORITES_KEY),
     readKey(ctx, CLIPS_KEY),
@@ -4831,9 +4987,15 @@ async function loadState(ctx) {
     readKey(ctx, SITE_NOTES_KEY),
     readKey(ctx, SITE_RUNS_KEY),
     readKey(ctx, WORKFLOWS_KEY),
-    readKey(ctx, COLLECTIONS_KEY)
+    readKey(ctx, COLLECTIONS_KEY),
+    readKey(ctx, SITE_EDGES_KEY)
   ]);
-  if (Array.isArray(h)) history = h;
+  if (Array.isArray(h)) {
+    history = h.filter((e) => e && typeof e.url === "string").map((e) => ({
+      ...e,
+      url: isRecordable(e.url) ? sanitizeUrlForStorage(e.url) : e.url
+    }));
+  }
   if (Array.isArray(f)) favorites = f;
   if (Array.isArray(r)) {
     recipes = r.map((x) => {
@@ -4880,6 +5042,10 @@ async function loadState(ctx) {
       return {
         id: String(x.id ?? ""),
         origin: String(x.origin ?? ""),
+        path: typeof x.path === "string" ? String(x.path) : "/",
+        route: typeof x.route === "string" && x.route ? String(x.route) : routePatternPath(
+          typeof x.path === "string" ? String(x.path) : "/"
+        ),
         site: String(x.site ?? "") || siteOf(String(x.origin ?? "")),
         text: String(x.text ?? ""),
         by: x.by === "agent" ? "agent" : "user",
@@ -4961,6 +5127,14 @@ async function loadState(ctx) {
       } : {}
     })).filter((x) => x.list.fields.length > 0).slice(0, COLLECTIONS_MAX);
   }
+  if (Array.isArray(edges)) {
+    siteEdges = edges.filter((e) => e && typeof e.from === "string" && typeof e.to === "string").map((e) => ({
+      ...e,
+      type: e.type === "click" || e.type === "direct" ? e.type : "link",
+      count: Math.max(1, Number(e.count) || 1),
+      lastAt: Number(e.lastAt) || Date.now()
+    })).slice(0, 400);
+  }
   await seedPresets(ctx);
   const settings = s;
   privateMode = Boolean(settings?.private);
@@ -4968,8 +5142,10 @@ async function loadState(ctx) {
 }
 __name(loadState, "loadState");
 function recordVisit(url, title) {
-  if (privateMode || !isRecordable(url)) return null;
-  const key = urlKey(url);
+  if (privateMode) return null;
+  const safe = sanitizeUrlForStorage(url);
+  if (!isRecordable(safe)) return null;
+  const key = urlKey(safe);
   const known = history.find((e) => e.url === key);
   if (key === lastRecordedKey) {
     if (known && title && known.title !== title) {
@@ -5000,9 +5176,10 @@ function pushUrl(ctx, url, title, hostTabId) {
     url,
     title: title ?? history.find((e) => e.url === urlKey(url))?.title ?? "",
     favorited: isFavorite(url),
-    // Site-level consent: one bookmark covers the whole registrable domain.
+    // Site experience consent: the memory switch (global mode + per-site
+    // pause), independent from bookmarks now.
     site,
-    siteTrusted: trustedSite(site),
+    siteTrusted: siteEnabled(site),
     siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length,
     private: privateMode
   };
@@ -5062,6 +5239,111 @@ async function refreshTitle(ctx, tabId) {
   if (urlKey(url) === urlKey(lastUrl)) pushUrl(ctx, url, title);
 }
 __name(refreshTitle, "refreshTitle");
+function sitePagesFor(site, limit = 40) {
+  if (!site) return [];
+  const byRoute = /* @__PURE__ */ new Map();
+  const touch = /* @__PURE__ */ __name((rawUrl, opts = {}) => {
+    const raw = String(rawUrl || "").trim();
+    const route = routePatternOf(raw) || sanitizeUrlForStorage(raw);
+    if (!route) return null;
+    const safe = sanitizeUrlForStorage(raw);
+    const found = byRoute.get(route);
+    if (found) {
+      if (opts.visits) found.visits += opts.visits;
+      if (opts.lastVisitedAt && (!found.lastVisitedAt || opts.lastVisitedAt > found.lastVisitedAt)) {
+        found.lastVisitedAt = opts.lastVisitedAt;
+        found.url = safe;
+        found.canonicalUrl = canonicalUrlOf(raw);
+        found.query = queryStateOf(raw);
+        if (opts.title) found.title = opts.title;
+      }
+      if (!found.title && opts.title) found.title = opts.title;
+      if (opts.source && !found.sources.includes(opts.source)) found.sources.push(opts.source);
+      return found;
+    }
+    const entry = {
+      route,
+      routePattern: routePatternPath(raw),
+      url: safe,
+      canonicalUrl: canonicalUrlOf(raw),
+      query: queryStateOf(raw),
+      title: opts.title ?? "",
+      visits: opts.visits ?? 0,
+      ...opts.lastVisitedAt ? { lastVisitedAt: opts.lastVisitedAt } : {},
+      sources: opts.source ? [opts.source] : []
+    };
+    byRoute.set(route, entry);
+    return entry;
+  }, "touch");
+  for (const e of history) {
+    if (siteOf(e.url) !== site) continue;
+    touch(e.url, {
+      title: e.title,
+      visits: e.visits,
+      lastVisitedAt: e.lastVisitedAt,
+      source: "\u6D4F\u89C8"
+    });
+  }
+  for (const r of recipes) {
+    if (r.site !== site || r.status === "draft") continue;
+    for (const p of r.paths ?? []) {
+      const path = p.startsWith("/") ? p : `/${p}`;
+      touch(`${r.origin}${path === "/" ? "" : path}`, { source: `\u5FEB\u6377\u64CD\u4F5C\uFF1A${r.name}` });
+    }
+  }
+  for (const c of collections) {
+    if (c.site !== site) continue;
+    touch(c.url, { source: `\u5FEB\u6377\u8BFB\u53D6\uFF1A${c.name}` });
+  }
+  for (const entry of byRoute.values()) {
+    const incoming = siteEdges.filter((e) => e.to === entry.route).sort((a, b) => b.lastAt - a.lastAt)[0];
+    if (incoming) {
+      entry.discoveredFrom = incoming.from;
+      entry.navigationType = incoming.type;
+      if (incoming.by) entry.discoveredBy = incoming.by;
+    }
+  }
+  return [...byRoute.values()].sort(
+    (a, b) => (b.lastVisitedAt ?? 0) - (a.lastVisitedAt ?? 0) || a.route.localeCompare(b.route)
+  ).slice(0, limit);
+}
+__name(sitePagesFor, "sitePagesFor");
+async function recordSiteEdge(ctx, tabId, prevUrl, nextUrl) {
+  if (!isRecordable(prevUrl) || !isRecordable(nextUrl)) return;
+  const from = routePatternOf(prevUrl);
+  const to = routePatternOf(nextUrl);
+  if (!from || !to || from === to) return;
+  const pending = recentTabAction.get(tabId);
+  const fresh = pending && Date.now() - pending.at < 1e4 ? pending : void 0;
+  let type = "link";
+  let by;
+  if (fresh) {
+    if (fresh.kind === "direct") type = "direct";
+    else {
+      type = "click";
+      by = fresh.label;
+    }
+  }
+  const existing = siteEdges.find(
+    (e) => e.from === from && e.to === to && e.type === type && (e.by || "") === (by || "")
+  );
+  if (existing) {
+    existing.count += 1;
+    existing.lastAt = Date.now();
+  } else {
+    siteEdges.unshift({
+      from,
+      to,
+      type,
+      ...by ? { by } : {},
+      count: 1,
+      lastAt: Date.now()
+    });
+    siteEdges = siteEdges.slice(0, 400);
+  }
+  await save(ctx, SITE_EDGES_KEY, siteEdges, "site edges");
+}
+__name(recordSiteEdge, "recordSiteEdge");
 function searchOmnibox(query) {
   const tokens = tokensOf(query);
   const favHits = favorites.filter((f) => matchesQuery(f, tokens));
@@ -5355,6 +5637,82 @@ async function setSelPopup(ctx, on) {
   syncPoll(ctx);
 }
 __name(setSelPopup, "setSelPopup");
+var PAGE_SCOPED_TOOLS = /* @__PURE__ */ new Set([
+  "browser_navigate",
+  "browser_get_state",
+  "browser_find",
+  "browser_click",
+  "browser_fill",
+  "browser_act",
+  "browser_hover",
+  "browser_select",
+  "browser_scroll",
+  "browser_evaluate",
+  "browser_walk",
+  "browser_screenshot",
+  "browser_upload",
+  "browser_show",
+  "browser_tab_list",
+  "browser_tab_open",
+  "browser_tab_switch",
+  "browser_tab_close"
+]);
+function countSnapshotElements(snapshot) {
+  if (!snapshot) return 0;
+  let count = 0;
+  for (const line of snapshot.split("\n")) {
+    if (/ref=|^\[\d+\]/.test(line.trim())) count += 1;
+  }
+  return count;
+}
+__name(countSnapshotElements, "countSnapshotElements");
+function noteBrowserOp(telemetry, name, ms, meta) {
+  (telemetry.ops ??= []).push({
+    name,
+    ms: Math.max(0, Math.round(ms)),
+    ...meta ? { meta } : {}
+  });
+}
+__name(noteBrowserOp, "noteBrowserOp");
+function finishBrowserTelemetry(telemetry, name, params, call) {
+  if (!PAGE_SCOPED_TOOLS.has(name)) {
+    if (telemetry.ops && telemetry.ops.length === 0) delete telemetry.ops;
+    return;
+  }
+  const sessionKey = call?.sessionId ?? null;
+  const tid = targetTabId(sessionKey, params?.tab);
+  const browser = telemetry.browser ??= {};
+  if (!browser.tabId && tid) browser.tabId = tid;
+  if (!browser.site) {
+    const row = tid ? bucketFor(bucketKey(sessionKey)).tabs.find((t) => t.id === tid) : void 0;
+    const site = row?.url ? siteOf(row.url) : "";
+    if (site) browser.site = site;
+  }
+  if (Object.keys(browser).length === 0) delete telemetry.browser;
+  if (telemetry.ops && telemetry.ops.length === 0) delete telemetry.ops;
+}
+__name(finishBrowserTelemetry, "finishBrowserTelemetry");
+function attachToolObservability(result, telemetry) {
+  const hasBrowser = !!telemetry.browser && Object.keys(telemetry.browser).length > 0;
+  const hasOps = !!telemetry.ops && telemetry.ops.length > 0;
+  if (!hasBrowser && !hasOps) {
+    return result;
+  }
+  const observability = {
+    ...hasBrowser ? { browser: telemetry.browser } : {},
+    ...hasOps ? { ops: telemetry.ops } : {}
+  };
+  if (typeof result === "string") {
+    return { content: [{ type: "text", text: result }], details: { observability } };
+  }
+  if (result && typeof result === "object") {
+    const obj = result;
+    const details = obj.details && typeof obj.details === "object" && !Array.isArray(obj.details) ? obj.details : {};
+    return { ...obj, details: { ...details, observability } };
+  }
+  return result;
+}
+__name(attachToolObservability, "attachToolObservability");
 plugin({
   async onInit(ctx) {
     await ensureLoaded(ctx);
@@ -5502,13 +5860,42 @@ plugin({
         bindHostTab(hostTabId, engineId, sessionId);
         loadedHosts.add(hostTabId);
         const result = await openDisplayUrl(ctx, normalizeUrl(params.url), engineId);
-        if (result?.url) lastUrl = result.url;
         const row = bucketFor(key).tabs.find((x) => x.id === engineId);
-        if (row && result?.url) row.url = result.url;
+        if (result?.url) {
+          lastUrl = result.url;
+          noteTabAction(engineId, result.url, "direct");
+          const prevUrl = row?.url;
+          if (row) row.url = result.url;
+          if (prevUrl && prevUrl !== result.url) {
+            void recordSiteEdge(ctx, engineId, prevUrl, result.url).catch(() => {
+            });
+          }
+        }
         if (row && result?.title) row.title = result.title;
         await syncHostTab(ctx, hostTabId);
         pushHostState(ctx, hostTabId);
         return { url: result?.url ?? "", title: result?.title ?? "" };
+      }
+      case "find.search": {
+        const text = String(params.text ?? "");
+        if (!text) return { ok: true };
+        await ctx.call("browser.findInPage", {
+          text,
+          forward: params.forward !== false,
+          findNext: params.findNext === true,
+          ...hostEngine ? { tabId: hostEngine } : {}
+        }).catch(() => {
+        });
+        return { ok: true };
+      }
+      case "find.close": {
+        const action = params.keepSelection === true ? "keepSelection" : "clearSelection";
+        await ctx.call("browser.stopFindInPage", {
+          action,
+          ...hostEngine ? { tabId: hostEngine } : {}
+        }).catch(() => {
+        });
+        return { ok: true };
       }
       case "nav.back": {
         focusHostTab();
@@ -5722,8 +6109,9 @@ plugin({
           title: state?.title ?? "",
           favorited: isFavorite(state?.url ?? ""),
           site: stateSite,
-          siteTrusted: trustedSite(stateSite),
+          siteTrusted: siteEnabled(stateSite),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === stateSite).length,
+          notices,
           private: privateMode,
           selPopup,
           clips: clips.length,
@@ -5744,7 +6132,7 @@ plugin({
         const currentSite = siteOf(url);
         const currentOrigin = originOfUrl(url);
         const currentPath = pathOf(url);
-        const mine = recipes.filter((r) => !currentSite || r.site === currentSite).sort(
+        const mine = recipes.filter((r) => (!currentSite || r.site === currentSite) && r.status !== "draft").sort(
           (x, y) => Number(x.origin !== currentOrigin) - Number(y.origin !== currentOrigin) || pathRank(x, currentPath) - pathRank(y, currentPath) || y.lastOk - x.lastOk
         );
         return { recipes: mine, site: currentSite, origin: currentOrigin, path: currentPath };
@@ -5946,21 +6334,12 @@ plugin({
         }
         await save(ctx, FAVORITES_KEY, favorites, "favorites");
         const site = siteOf(url);
-        const siteTrusted = trustedSite(site);
-        if (!siteTrusted) {
-          const before = runLog.length;
-          runLog = runLog.filter((r) => siteOf(r.origin) !== site);
-          if (runLog.length !== before) {
-            await save(ctx, SITE_RUNS_KEY, runLog, "site runs");
-            broadcast(ctx, "ui.siteRunsChanged", { site });
-          }
-        }
         broadcast(ctx, "ui.favoritesChanged", { favorites });
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
           favorited,
           site,
-          siteTrusted,
+          siteTrusted: siteEnabled(site),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length,
           url
         };
@@ -5971,21 +6350,12 @@ plugin({
         favorites = favorites.filter((f) => urlKey(f.url) !== url);
         await save(ctx, FAVORITES_KEY, favorites, "favorites");
         const site = siteOf(url);
-        const siteTrusted = trustedSite(site);
-        if (!siteTrusted) {
-          const before = runLog.length;
-          runLog = runLog.filter((r) => siteOf(r.origin) !== site);
-          if (runLog.length !== before) {
-            await save(ctx, SITE_RUNS_KEY, runLog, "site runs");
-            broadcast(ctx, "ui.siteRunsChanged", { site });
-          }
-        }
         broadcast(ctx, "ui.favoritesChanged", { favorites });
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
           ok: true,
           site,
-          siteTrusted,
+          siteTrusted: siteEnabled(site),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length
         };
       }
@@ -5995,12 +6365,14 @@ plugin({
         const before = favorites.length;
         favorites = favorites.filter((f) => siteOf(f.url) !== site);
         await save(ctx, FAVORITES_KEY, favorites, "favorites");
-        const runsBefore = runLog.length;
-        runLog = runLog.filter((r) => siteOf(r.origin) !== site);
-        if (runLog.length !== runsBefore) await save(ctx, SITE_RUNS_KEY, runLog, "site runs");
         broadcast(ctx, "ui.favoritesChanged", { favorites });
         pushUrl(ctx, lastUrl);
-        return { ok: true, site, removed: before - favorites.length, siteTrusted: false };
+        return { ok: true, site, removed: before - favorites.length };
+      }
+      case "sitePages.list": {
+        const url = String(params.url ?? lastUrl ?? "");
+        const site = siteOf(url);
+        return { site, pages: sitePagesFor(site) };
       }
       case "siteMemory.list": {
         const url = String(params.url ?? lastUrl ?? "");
@@ -6010,15 +6382,16 @@ plugin({
           notes: notesForSite(site),
           site,
           origin,
-          favorited: trustedSite(site),
-          siteTrusted: trustedSite(site),
+          favorited: isFavorite(url),
+          siteTrusted: siteEnabled(site),
+          siteEnabled: siteEnabled(site),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === site).length
         };
       }
       case "siteMemory.add": {
         const url = String(params.url ?? lastUrl ?? "");
-        const note = await addSiteNote(ctx, url, String(params.text ?? ""), "user");
-        return { ok: true, note };
+        const added = await addSiteNote(ctx, url, String(params.text ?? ""), "user");
+        return { ok: true, note: added.note };
       }
       case "siteMemory.update": {
         const note = await updateSiteNote(
@@ -6113,17 +6486,18 @@ plugin({
         const sites = [...sitesSet].filter(Boolean).map((site) => {
           const fav = favorites.find((f) => siteOf(f.url) === site);
           const noteOrigin = siteNotes.find((n) => (n.site || siteOf(n.origin)) === site)?.origin;
+          const recipeOrigin = recipes.find((r) => r.site === site)?.origin;
           return {
-            origin: fav?.url ?? noteOrigin ?? `https://${site}`,
+            origin: fav?.url ?? noteOrigin ?? recipeOrigin ?? `https://${site}`,
             site,
-            favorited: trustedSite(site),
+            favorited: favorites.some((f) => siteOf(f.url) === site),
+            siteEnabled: siteEnabled(site),
             notes: notesForSite(site),
+            recipes: recipes.filter((r) => r.site === site && r.status !== "draft").sort((a, b) => b.lastOk - a.lastOk),
             runs: runLog.filter((r) => siteOf(r.origin) === site).slice(0, 10),
             collections: collections.filter((c) => c.site === site)
           };
-        }).sort(
-          (a, b) => Number(b.favorited) - Number(a.favorited) || a.site.localeCompare(b.site)
-        );
+        }).sort((a, b) => a.site.localeCompare(b.site));
         return { sites, workflows, generatedAt: Date.now() };
       }
       /**
@@ -6140,13 +6514,18 @@ plugin({
         const url = String(params.url ?? lastUrl ?? "");
         const currentSite = siteOf(url);
         const found = collections.filter((c) => !currentSite || c.site === currentSite).sort((a, b) => (b.lastOk ?? 0) - (a.lastOk ?? 0));
-        return { collections: found, site: currentSite };
+        return { collections: found, site: currentSite, siteEnabled: siteEnabled(currentSite) };
       }
       case "collections.run": {
         const collection = collectionById(String(params.id ?? ""));
         if (!collection) return { ok: false, error: "\u91C7\u96C6\u914D\u65B9\u5DF2\u7ECF\u4E0D\u5728\u4E86" };
-        if (!trustedSite(collection.site)) {
-          return { ok: false, locked: true, error: `\u672C\u7AD9\u8FD8\u6CA1\u6536\u85CF\uFF1A\u6536\u85CF ${collection.site} \u540E\u624D\u80FD\u4F7F\u7528\u91C7\u96C6` };
+        const userInitiated = params.userInitiated === true;
+        if (!userInitiated && !siteEnabled(collection.site)) {
+          return {
+            ok: false,
+            locked: true,
+            error: `${memoryDisabledReason(collection.site)}\uFF0C\u624D\u80FD\u8FD0\u884C\u91C7\u96C6`
+          };
         }
         const rawValues = params.values && typeof params.values === "object" ? params.values : {};
         const values = {};
@@ -6177,19 +6556,63 @@ plugin({
       }
       case "settings.setPrivate": {
         privateMode = params.private === true;
-        await save(ctx, SETTINGS_KEY, { private: privateMode, selPopup }, "settings");
+        await persistSettings(ctx);
         broadcast(ctx, "ui.settingsChanged", { private: privateMode, selPopup });
         return { private: privateMode };
       }
       case "settings.setSelPopup": {
         await setSelPopup(ctx, params.on === true);
-        await save(ctx, SETTINGS_KEY, { private: privateMode, selPopup }, "settings");
+        await persistSettings(ctx);
         broadcast(ctx, "ui.settingsChanged", { private: privateMode, selPopup });
         return { selPopup };
       }
+      case "notices.dismiss": {
+        const id = String(params.id ?? "");
+        notices = notices.filter((n) => n.id !== id);
+        return { ok: true };
+      }
+      case "notices.undo": {
+        const id = String(params.id ?? "");
+        const notice = notices.find((n) => n.id === id);
+        notices = notices.filter((n) => n.id !== id);
+        if (!notice) return { ok: false, error: "\u8FD9\u6761\u63D0\u793A\u5DF2\u7ECF\u4E0D\u5B58\u5728\u4E86" };
+        if (notice.kind === "recipe") {
+          const before = recipes.length;
+          recipes = recipes.filter((r) => r.id !== notice.targetId);
+          if (recipes.length !== before) {
+            await save(ctx, RECIPES_KEY, recipes, "recipes");
+            broadcast(ctx, "ui.recipesChanged", { recipes });
+          }
+        } else {
+          const before = siteNotes.length;
+          siteNotes = siteNotes.filter((n) => n.id !== notice.targetId);
+          if (siteNotes.length !== before) {
+            await save(ctx, SITE_NOTES_KEY, siteNotes, "site memory");
+            broadcast(ctx, "ui.siteMemoryChanged", { origin: "" });
+          }
+        }
+        if (lastUrl) pushUrl(ctx, lastUrl);
+        return { ok: true };
+      }
+      case "sites.export": {
+        return {
+          json: JSON.stringify(
+            {
+              exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+              notes: siteNotes,
+              recipes: recipes.filter((r) => r.status !== "draft"),
+              collections,
+              workflows,
+              edges: siteEdges
+            },
+            null,
+            2
+          )
+        };
+      }
       default:
         throw new Error(
-          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, tabs.new, tabs.activate, tabs.close, challenge.openExternal, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter)`
+          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, sitePages.list, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, notices.dismiss, notices.undo, sites.export, find.search, find.close, tabs.new, tabs.activate, tabs.close, challenge.openExternal, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter)`
         );
     }
   },
@@ -6245,6 +6668,42 @@ plugin({
       }
       return;
     }
+    if (event === "browser.loading") {
+      await ensureLoaded(ctx);
+      const tabId2 = String(d.tabId ?? "");
+      if (!tabId2) return;
+      const loading = d.loading === true;
+      loadingByEngine.set(tabId2, loading);
+      const hostTab2 = hostOfEngine(tabId2);
+      if (hostTab2) ctx.send("browser", "ui.loading", { loading }, hostTab2);
+      return;
+    }
+    if (event === "browser.findResult") {
+      await ensureLoaded(ctx);
+      const tabId2 = String(d.tabId ?? "");
+      const hostTab2 = tabId2 ? hostOfEngine(tabId2) : void 0;
+      if (!hostTab2) return;
+      const raw = d;
+      ctx.send(
+        "browser",
+        "ui.findResult",
+        {
+          matches: Number(raw.matches) || 0,
+          activeMatchOrdinal: Number(raw.activeMatchOrdinal) || 0,
+          finalUpdate: raw.finalUpdate === true
+        },
+        hostTab2
+      );
+      return;
+    }
+    if (event === "browser.shortcut") {
+      await ensureLoaded(ctx);
+      const tabId2 = String(d.tabId ?? "");
+      const hostTab2 = tabId2 ? hostOfEngine(tabId2) : void 0;
+      const action = String(d.action ?? "");
+      if (hostTab2 && action) ctx.send("browser", "ui.shortcut", { action }, hostTab2);
+      return;
+    }
     if (event !== "browser.urlChanged") return;
     await ensureLoaded(ctx);
     const tabId = String(d.tabId ?? "");
@@ -6262,6 +6721,28 @@ plugin({
       });
     }
     if (/^about:blank/i.test(url)) {
+      let liveUrl = "";
+      try {
+        const current = await ctx.call("browser.getUrl", { tabId });
+        liveUrl = String(current?.url ?? "");
+      } catch {
+      }
+      if (liveUrl && !/^about:blank/i.test(liveUrl)) {
+        for (const b of tabBuckets.values()) {
+          const row = b.tabs.find((t) => t.id === tabId);
+          if (row) {
+            row.url = liveUrl;
+            break;
+          }
+        }
+        const liveHost = hostOfEngine(tabId);
+        if (liveHost) {
+          syncHostTab(ctx, liveHost);
+          if (liveHost === activeHostTab) lastUrl = liveUrl;
+          pushHostTabs(ctx, bucketKey(sessionOfHost(liveHost)));
+        }
+        return;
+      }
       for (const b of tabBuckets.values()) {
         const row = b.tabs.find((t) => t.id === tabId);
         if (row) {
@@ -6281,7 +6762,12 @@ plugin({
     for (const b of tabBuckets.values()) {
       const row = b.tabs.find((t) => t.id === tabId);
       if (row) {
+        const prevUrl = row.url;
         row.url = url;
+        if (prevUrl && prevUrl !== url) {
+          void recordSiteEdge(ctx, tabId, prevUrl, url).catch(() => {
+          });
+        }
         break;
       }
     }
@@ -6306,6 +6792,7 @@ plugin({
     const engineId = hostOfEngine(hostTabId);
     unbindHostTab(hostTabId);
     if (!engineId) return;
+    loadingByEngine.delete(engineId);
     await ctx.call("browser.closeTab", { tabId: engineId }).catch(() => {
     });
     for (const b of tabBuckets.values()) {
@@ -6317,698 +6804,867 @@ plugin({
     pushHostTabs(ctx, key);
   },
   async onTool(name, params, ctx, call) {
-    await ensureLoaded(ctx);
-    const sessionKey = call?.sessionId ?? null;
-    const tid = targetTabId(sessionKey, params.tab);
-    const reveal = name === "browser_navigate" || name === "browser_walk" || name === "browser_screenshot" || name === "browser_show" || name === "browser_tab_open" || name === "browser_tab_switch";
-    if (!["browser_navigate", "browser_tab_open", "browser_tab_switch"].includes(name)) {
-      const current = engineOfHost(activeHostTab) ?? tid;
-      if (current) void showEngine(ctx, current, reveal, sessionKey ?? panelSession);
-    }
-    switch (name) {
-      case "browser_navigate": {
-        const url = normalizeUrl(params.url);
-        const tab = tid ? { id: tid } : await ensureTab(ctx, bucketKey(sessionKey));
-        let result;
-        try {
-          result = await ctx.call("browser.navigate", { url, tabId: tab.id }, {
-            timeoutMs: NAVIGATE_TIMEOUT_MS
+    const telemetry = { ops: [] };
+    const result = await handleTool(name, params, ctx, call, telemetry);
+    finishBrowserTelemetry(telemetry, name, params, call);
+    return attachToolObservability(result, telemetry);
+  }
+});
+async function handleTool(name, params, ctx, call, telemetry) {
+  await ensureLoaded(ctx);
+  const sessionKey = call?.sessionId ?? null;
+  const tid = targetTabId(sessionKey, params.tab);
+  const reveal = name === "browser_navigate" || name === "browser_walk" || name === "browser_screenshot" || name === "browser_show" || name === "browser_tab_open" || name === "browser_tab_switch";
+  if (!["browser_navigate", "browser_tab_open", "browser_tab_switch"].includes(name)) {
+    const current = engineOfHost(activeHostTab) ?? tid;
+    if (current) void showEngine(ctx, current, reveal, sessionKey ?? panelSession);
+  }
+  switch (name) {
+    case "browser_navigate": {
+      const url = normalizeUrl(params.url);
+      const tab = tid ? { id: tid } : await ensureTab(ctx, bucketKey(sessionKey));
+      telemetry.browser = { ...telemetry.browser ?? {}, tabId: tab.id };
+      let result;
+      const loadStartedAt = Date.now();
+      try {
+        result = await ctx.call("browser.navigate", { url, tabId: tab.id }, {
+          timeoutMs: NAVIGATE_TIMEOUT_MS
+        });
+        noteBrowserOp(telemetry, "browser.load", Date.now() - loadStartedAt);
+      } catch (error) {
+        throw new Error(zhError(error instanceof Error ? error.message : String(error)));
+      }
+      const finalUrl = result?.url ?? url;
+      lastUrl = finalUrl;
+      const row = bucketFor(bucketKey(sessionKey)).tabs.find((t) => t.id === tab.id);
+      noteTabAction(tab.id, finalUrl, "direct");
+      if (row) {
+        const prevUrl = row.url;
+        row.url = finalUrl;
+        if (prevUrl && prevUrl !== finalUrl) {
+          void recordSiteEdge(ctx, tab.id, prevUrl, finalUrl).catch(() => {
           });
-        } catch (error) {
-          throw new Error(zhError(error instanceof Error ? error.message : String(error)));
         }
-        const finalUrl = result?.url ?? url;
-        lastUrl = finalUrl;
-        const row = bucketFor(bucketKey(sessionKey)).tabs.find((t) => t.id === tab.id);
-        if (row) row.url = finalUrl;
-        await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
-        const viaHost = hostOfEngine(tab.id);
-        if (viaHost) syncHostTab(ctx, viaHost);
-        const slowNote = typeof result?.slowMs === "number" && result.slowMs >= 3e3 ? `
+      }
+      await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
+      const viaHost = hostOfEngine(tab.id);
+      if (viaHost) syncHostTab(ctx, viaHost);
+      const slowNote = typeof result?.slowMs === "number" && result.slowMs >= 3e3 ? `
 
 \uFF08\u9875\u9762\u5230 ${(result.slowMs / 1e3).toFixed(1)}s \u624D\u5C31\u7EEA\uFF0C\u7F51\u7EDC\u504F\u6162\uFF0C\u4F46\u5185\u5BB9\u5DF2\u7ECF\u52A0\u8F7D\uFF0C\u53EF\u4EE5\u76F4\u63A5\u7EE7\u7EED\u64CD\u4F5C\u3002\uFF09` : "";
-        const head = `\u5DF2\u6253\u5F00 ${finalUrl}${result?.title ? ` \u2014 ${result.title}` : ""}${slowNote}`;
-        const origin = originOfUrl(finalUrl);
-        const site = siteOf(finalUrl);
-        let pageState = null;
-        if (trustedSite(site) || result?.page?.authKind) {
+      const head = `\u5DF2\u6253\u5F00 ${finalUrl}${result?.title ? ` \u2014 ${result.title}` : ""}${slowNote}`;
+      const origin = originOfUrl(finalUrl);
+      const site = siteOf(finalUrl);
+      let pageState = null;
+      if (siteEnabled(site) || result?.page?.authKind) {
+        const snapStartedAt = Date.now();
+        try {
+          pageState = await ctx.call("browser.getState", {
+            tabId: tab.id
+          });
+        } catch {
+        } finally {
+          noteBrowserOp(telemetry, "browser.snapshot", Date.now() - snapStartedAt);
+        }
+      }
+      const snapshot = String(pageState?.snapshot ?? "");
+      const hasPassword = /type\s*=\s*["']?password/i.test(snapshot) || /password/i.test(snapshot) && /(textbox|input)/i.test(snapshot);
+      const path = pathOf(finalUrl);
+      const urlLooksLogin = /\/(login|signin|sign-in|newlogin|auth|passport|sso|session)(\/|$|[?#])/i.test(path) || /(^|\.)(login|signin|auth|passport)\./i.test(origin.replace(/^https?:\/\//, ""));
+      const titleLooksLogin = /\b(sign[ -]?in|log[ -]?in)\b|登录|登陆/i.test(
+        result?.title ?? ""
+      );
+      const hostAuth = result?.page?.authKind ?? null;
+      const looksLikeLogin = hasPassword || urlLooksLogin || titleLooksLogin;
+      const effectiveAuth = hostAuth === "captcha" ? "captcha" : looksLikeLogin ? "login" : null;
+      let card = "";
+      if (!effectiveAuth && pageState && siteEnabled(site)) {
+        card = pageCardDigest(pageState.snapshot);
+      }
+      const memoStartedAt = Date.now();
+      const memo = siteMemoryDigest(site, origin, routePatternPath(finalUrl));
+      noteBrowserOp(
+        telemetry,
+        "browser.memory-inject",
+        Date.now() - memoStartedAt,
+        `${memo.ids.length} \u6761 \xB7 ${memo.text.length} \u5B57`
+      );
+      const injectKey = `${sessionKey ?? ""}|${site}`;
+      if (memo.ids.length) {
+        lastInjected.set(injectKey, { ids: memo.ids, at: Date.now() });
+      } else {
+        lastInjected.delete(injectKey);
+      }
+      telemetry.browser = {
+        ...telemetry.browser ?? {},
+        site,
+        ...effectiveAuth ? { authKind: effectiveAuth } : {},
+        ...memo.ids.length ? {
+          injectedNotes: {
+            count: memo.ids.length,
+            ids: memo.ids,
+            chars: memo.text.length
+          }
+        } : {}
+      };
+      const compose = /* @__PURE__ */ __name((body) => {
+        const parts = [head];
+        if (body) parts.push(body);
+        if (card) parts.push(card);
+        if (memo.text) parts.push(memo.text);
+        return parts.join("\n\n");
+      }, "compose");
+      if (effectiveAuth === "captcha") {
+        return compose(
+          "\u26A0\uFE0F \u8FD9\u4E2A\u9875\u9762\u9700\u8981\u4EBA\u5DE5\u5B8C\u6210\u4EBA\u673A\u9A8C\u8BC1\u3002\u8BF7\u5728\u53F3\u4FA7\u6D4F\u89C8\u5668\u9762\u677F\u91CC\u7531\u7528\u6237\u5B8C\u6210\uFF1B\u4E0D\u8981\u5C1D\u8BD5\u70B9\u51FB\u6216\u7ED5\u8FC7\u3002\u7528\u6237\u5B8C\u6210\u540E\u518D\u7EE7\u7EED\u3002"
+        );
+      }
+      if (effectiveAuth === "login") {
+        return compose(
+          "\u26A0\uFE0F \u8FD9\u662F\u4E00\u4E2A\u767B\u5F55\u9875\u3002\u767B\u5F55\u5FC5\u987B\u7531\u7528\u6237\u5B8C\u6210\uFF08\u8D26\u53F7\u5BC6\u7801\u3001\u77ED\u4FE1\u9A8C\u8BC1\u7801\u3001\u626B\u7801\u90FD\u4E0D\u662F agent \u8BE5\u505A\u7684\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u9762\u677F\u91CC\u7531\u7528\u6237\u767B\u5F55\uFF0C\u5B8C\u6210\u540E\u518D\u7EE7\u7EED\u3002"
+        );
+      }
+      const here = pathOf(finalUrl);
+      const nearby = (siteEnabled(site) ? liveRecipes(site) : []).map((r) => ({
+        r,
+        rank: (r.origin === origin ? 0 : 10) + pathRank(r, here),
+        from: r.origin === origin ? "" : `\uFF0C\u5F55\u5236\u4E8E ${r.origin.replace(/^https?:\/\//, "")}`
+      })).sort((x, y) => x.rank - y.rank || y.r.lastOk - x.r.lastOk).slice(0, 3);
+      if (nearby.length === 0) return compose("");
+      telemetry.browser = {
+        ...telemetry.browser ?? {},
+        recipeHints: nearby.map(({ r }) => r.name)
+      };
+      const where = /* @__PURE__ */ __name((rank) => {
+        const pathPart = rank >= 10 ? rank - 10 : rank;
+        return pathPart === 0 ? "\uFF0C\u672C\u9875" : pathPart === 1 ? "\uFF0C\u540C\u680F\u76EE" : "";
+      }, "where");
+      return compose(
+        `\u672C\u7AD9\u6709 ${nearby.length} \u4E2A\u5DF2\u8BB0\u5F55\u7684\u5FEB\u6377\u64CD\u4F5C\uFF1A${nearby.map(({ r, rank, from }) => `${r.name}\uFF08${r.steps.length} \u6B65${where(rank)}${from}\uFF09`).join("\u3001")}\u3002\u7528 browser_recipes \u67E5\u770B\u6B65\u9AA4\uFF0C\u518D\u6309 browser_act \u6267\u884C\uFF1B\u67D0\u4E00\u6B65\u7684\u9884\u671F\u5BF9\u4E0D\u4E0A\u5C31\u505C\u4E0B\u81EA\u5DF1\u64CD\u4F5C\u3002`
+      );
+    }
+    case "browser_tab_list": {
+      const b = bucketFor(bucketKey(sessionKey));
+      if (b.tabs.length === 0) return "\u5F53\u524D\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u6253\u5F00\u4EFB\u4F55\u6807\u7B7E\u9875\u3002";
+      return b.tabs.map((t, i) => {
+        const mark = t.id === b.activeTabId ? " \u2192" : "";
+        const state = t.evicted ? " (\u5DF2\u56DE\u6536,\u518D\u6B21\u6253\u5F00\u4F1A\u91CD\u65B0\u52A0\u8F7D)" : "";
+        return `${i + 1}. [${t.id}]${mark} ${t.title || t.url || "(\u65B0\u6807\u7B7E\u9875)"}${state}`;
+      }).join("\n");
+    }
+    case "browser_tab_open": {
+      const url = params.url ? normalizeUrl(params.url) : void 0;
+      const sessionKeyValue = bucketKey(sessionKey);
+      const b = bucketFor(sessionKeyValue);
+      if (url) {
+        const want = hostIdentity(url);
+        const existing = want ? b.tabs.find((tab2) => tab2.url && hostIdentity(tab2.url) === want) : void 0;
+        if (existing) {
           try {
-            pageState = await ctx.call("browser.getState", {
-              tabId: tab.id
+            await ctx.call("browser.activateTab", {
+              sessionId: sessionKeyValue,
+              tabId: existing.id
             });
+            b.activeTabId = existing.id;
+            await showEngine(ctx, existing.id, true, sessionKey ?? panelSession);
+            return `\u5DF2\u5207\u6362\u5230\u5DF2\u6253\u5F00\u7684\u6807\u7B7E\u9875 [${existing.id}]${existing.url ? ` \u2014 ${existing.url}` : ""}`;
           } catch {
           }
         }
-        const snapshot = String(pageState?.snapshot ?? "");
-        const hasPassword = /type\s*=\s*["']?password/i.test(snapshot) || /password/i.test(snapshot) && /(textbox|input)/i.test(snapshot);
-        const path = pathOf(finalUrl);
-        const urlLooksLogin = /\/(login|signin|sign-in|newlogin|auth|passport|sso|session)(\/|$|[?#])/i.test(path) || /(^|\.)(login|signin|auth|passport)\./i.test(origin.replace(/^https?:\/\//, ""));
-        const titleLooksLogin = /\b(sign[ -]?in|log[ -]?in)\b|登录|登陆/i.test(
-          result?.title ?? ""
-        );
-        const hostAuth = result?.page?.authKind ?? null;
-        const looksLikeLogin = hasPassword || urlLooksLogin || titleLooksLogin;
-        const effectiveAuth = hostAuth === "captcha" ? "captcha" : looksLikeLogin ? "login" : null;
-        let card = "";
-        if (!effectiveAuth && pageState && trustedSite(site)) {
-          card = pageCardDigest(pageState.snapshot);
-        }
-        const memo = siteMemoryDigest(site, origin);
-        const injectKey = `${sessionKey ?? ""}|${site}`;
-        if (memo.ids.length) {
-          lastInjected.set(injectKey, { ids: memo.ids, at: Date.now() });
-        } else {
-          lastInjected.delete(injectKey);
-        }
-        const compose = /* @__PURE__ */ __name((body) => {
-          const parts = [head];
-          if (body) parts.push(body);
-          if (card) parts.push(card);
-          if (memo.text) parts.push(memo.text);
-          return parts.join("\n\n");
-        }, "compose");
-        if (effectiveAuth === "captcha") {
-          return compose(
-            "\u26A0\uFE0F \u8FD9\u4E2A\u9875\u9762\u9700\u8981\u4EBA\u5DE5\u5B8C\u6210\u4EBA\u673A\u9A8C\u8BC1\u3002\u8BF7\u5728\u53F3\u4FA7\u6D4F\u89C8\u5668\u9762\u677F\u91CC\u7531\u7528\u6237\u5B8C\u6210\uFF1B\u4E0D\u8981\u5C1D\u8BD5\u70B9\u51FB\u6216\u7ED5\u8FC7\u3002\u7528\u6237\u5B8C\u6210\u540E\u518D\u7EE7\u7EED\u3002"
-          );
-        }
-        if (effectiveAuth === "login") {
-          return compose(
-            "\u26A0\uFE0F \u8FD9\u662F\u4E00\u4E2A\u767B\u5F55\u9875\u3002\u767B\u5F55\u5FC5\u987B\u7531\u7528\u6237\u5B8C\u6210\uFF08\u8D26\u53F7\u5BC6\u7801\u3001\u77ED\u4FE1\u9A8C\u8BC1\u7801\u3001\u626B\u7801\u90FD\u4E0D\u662F agent \u8BE5\u505A\u7684\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u9762\u677F\u91CC\u7531\u7528\u6237\u767B\u5F55\uFF0C\u5B8C\u6210\u540E\u518D\u7EE7\u7EED\u3002"
-          );
-        }
-        const here = pathOf(finalUrl);
-        const nearby = (trustedSite(site) ? liveRecipes(site) : []).map((r) => ({
-          r,
-          rank: (r.origin === origin ? 0 : 10) + pathRank(r, here),
-          from: r.origin === origin ? "" : `\uFF0C\u5F55\u5236\u4E8E ${r.origin.replace(/^https?:\/\//, "")}`
-        })).sort((x, y) => x.rank - y.rank || y.r.lastOk - x.r.lastOk).slice(0, 5);
-        if (nearby.length === 0) return compose("");
-        const where = /* @__PURE__ */ __name((rank) => {
-          const pathPart = rank >= 10 ? rank - 10 : rank;
-          return pathPart === 0 ? "\uFF0C\u672C\u9875" : pathPart === 1 ? "\uFF0C\u540C\u680F\u76EE" : "";
-        }, "where");
-        return compose(
-          `\u672C\u7AD9\u6709 ${nearby.length} \u4E2A\u5DF2\u8BB0\u5F55\u7684\u5FEB\u6377\u64CD\u4F5C\uFF1A${nearby.map(({ r, rank, from }) => `${r.name}\uFF08${r.steps.length} \u6B65${where(rank)}${from}\uFF09`).join("\u3001")}\u3002\u7528 browser_recipes \u67E5\u770B\u6B65\u9AA4\uFF0C\u518D\u6309 browser_act \u6267\u884C\uFF1B\u67D0\u4E00\u6B65\u7684\u9884\u671F\u5BF9\u4E0D\u4E0A\u5C31\u505C\u4E0B\u81EA\u5DF1\u64CD\u4F5C\u3002`
-        );
       }
-      case "browser_tab_list": {
-        const b = bucketFor(bucketKey(sessionKey));
-        if (b.tabs.length === 0) return "\u5F53\u524D\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u6253\u5F00\u4EFB\u4F55\u6807\u7B7E\u9875\u3002";
-        return b.tabs.map((t, i) => {
-          const mark = t.id === b.activeTabId ? " \u2192" : "";
-          const state = t.evicted ? " (\u5DF2\u56DE\u6536,\u518D\u6B21\u6253\u5F00\u4F1A\u91CD\u65B0\u52A0\u8F7D)" : "";
-          return `${i + 1}. [${t.id}]${mark} ${t.title || t.url || "(\u65B0\u6807\u7B7E\u9875)"}${state}`;
-        }).join("\n");
+      const created = await ctx.call("browser.newTab", {
+        sessionId: sessionKeyValue,
+        url,
+        activate: params.activate !== false
+      });
+      const tab = {
+        id: String(created?.tabId ?? ""),
+        url: created?.url ?? url ?? "",
+        title: ""
+      };
+      b.tabs.push(tab);
+      b.activeTabId = tab.id;
+      await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
+      return `\u5DF2\u65B0\u5EFA\u6807\u7B7E\u9875 [${tab.id}]${tab.url ? ` \u2014 ${tab.url}` : ""}`;
+    }
+    case "browser_tab_switch": {
+      const tabId = String(params.tabId ?? "").trim();
+      if (!tabId) throw new Error("browser_tab_switch: missing tabId");
+      await ctx.call("browser.activateTab", { sessionId: bucketKey(sessionKey), tabId });
+      const b = bucketFor(bucketKey(sessionKey));
+      b.activeTabId = tabId;
+      await showEngine(ctx, tabId, true, sessionKey ?? panelSession);
+      const row = b.tabs.find((t) => t.id === tabId);
+      return `\u5DF2\u5207\u6362\u5230\u6807\u7B7E\u9875 [${tabId}]${row?.title ? ` \u2014 ${row.title}` : ""}`;
+    }
+    case "browser_tab_close": {
+      const tabId = String(params.tabId ?? "").trim();
+      if (!tabId) throw new Error("browser_tab_close: missing tabId");
+      const hostTab = hostOfEngine(tabId);
+      if (hostTab && sessionOfHost(hostTab) === (sessionKey ?? panelSession)) {
+        unbindHostTab(hostTab);
+        await ctx.call("panel.close", { panelId: "browser", tabId: hostTab }).catch(() => {
+        });
       }
-      case "browser_tab_open": {
-        const url = params.url ? normalizeUrl(params.url) : void 0;
-        const sessionKeyValue = bucketKey(sessionKey);
-        const b = bucketFor(sessionKeyValue);
-        if (url) {
-          const want = hostIdentity(url);
-          const existing = want ? b.tabs.find((tab2) => tab2.url && hostIdentity(tab2.url) === want) : void 0;
-          if (existing) {
-            try {
-              await ctx.call("browser.activateTab", {
-                sessionId: sessionKeyValue,
-                tabId: existing.id
-              });
-              b.activeTabId = existing.id;
-              await showEngine(ctx, existing.id, true, sessionKey ?? panelSession);
-              return `\u5DF2\u5207\u6362\u5230\u5DF2\u6253\u5F00\u7684\u6807\u7B7E\u9875 [${existing.id}]${existing.url ? ` \u2014 ${existing.url}` : ""}`;
-            } catch {
-            }
+      await ctx.call("browser.closeTab", { tabId });
+      challengeByEngine.delete(tabId);
+      const closeKey = bucketKey(sessionKey);
+      const b = bucketFor(closeKey);
+      b.tabs = b.tabs.filter((t) => t.id !== tabId);
+      if (b.activeTabId === tabId) {
+        b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
+      }
+      if (hostToEngine.size) pushHostTabs(ctx, closeKey);
+      else pushTabs(ctx);
+      return `\u5DF2\u5173\u95ED\u6807\u7B7E\u9875 [${tabId}]`;
+    }
+    case "browser_get_state": {
+      const snapStartedAt = Date.now();
+      const state = await ctx.call("browser.getState", tid ? { tabId: tid } : {});
+      const rawSnapshot = String(state?.snapshot ?? "");
+      const snapTruncated = rawSnapshot.length > SNAPSHOT_MAX_CHARS;
+      const snap = snapTruncated ? `${rawSnapshot.slice(0, SNAPSHOT_MAX_CHARS)}
+\u2026(\u5FEB\u7167\u5DF2\u622A\u65AD,\u8981\u627E\u5177\u4F53\u5143\u7D20\u7528 browser_find)` : rawSnapshot;
+      noteBrowserOp(
+        telemetry,
+        "browser.snapshot",
+        Date.now() - snapStartedAt,
+        `${rawSnapshot.length} \u5B57${snapTruncated ? "\uFF08\u622A\u65AD\uFF09" : ""}`
+      );
+      telemetry.browser = {
+        site: siteOf(state?.url ?? ""),
+        truncated: snapTruncated,
+        observe: {
+          shown: countSnapshotElements(snap),
+          mode: snapTruncated ? "truncated" : "full"
+        }
+      };
+      const lines = [
+        `\u5F53\u524D\u9875\u9762: ${state?.url ?? "(about:blank)"}${state?.title ? ` \u2014 ${state.title}` : ""}`
+      ];
+      if (snap) {
+        lines.push("", "\u53EF\u4EA4\u4E92\u5143\u7D20(\u5F15\u7528 ref \u53EF\u76F4\u63A5\u4F20\u7ED9 browser_click / browser_fill):", snap);
+      }
+      return lines.join("\n");
+    }
+    case "browser_find": {
+      const query = String(params.query ?? "").trim();
+      if (!query) throw new Error("missing query");
+      const matches = await ctx.call("browser.find", { query, ...tid ? { tabId: tid } : {} });
+      if (matches.length === 0) return `\u9875\u9762\u4E0A\u6CA1\u6709\u5339\u914D "${query}" \u7684\u5143\u7D20`;
+      return matches.map((m) => `[${m.role}] "${m.text}" (${m.section}, \u5339\u914D\u5EA6 ${m.score})`).join("\n");
+    }
+    case "browser_act": {
+      const rawSteps = Array.isArray(params.steps) ? params.steps : [];
+      if (rawSteps.length === 0) throw new Error("steps \u4E0D\u80FD\u4E3A\u7A7A");
+      const steps = rawSteps.slice(0, 12);
+      const log = [];
+      const effects = [];
+      let failedAt = -1;
+      let failMsg = "";
+      const namedForTargets = params.recipe ? String(params.recipe).trim() : "";
+      if (namedForTargets) {
+        const rec = recipes.find((r) => r.name === namedForTargets);
+        if (rec && rec.steps.length === steps.length) {
+          for (let i = 0; i < steps.length; i++) {
+            const st = steps[i];
+            const target = rec.steps[i].target;
+            if (typeof st.click === "string") st.click = target;
+            else if (st.fill && typeof st.fill === "object") st.fill.selector = target;
+            else if (st.select && typeof st.select === "object") st.select.selector = target;
+            else if (st.upload && typeof st.upload === "object") st.upload.selector = target;
+            else if (typeof st.hover === "string") st.hover = target;
           }
         }
-        const created = await ctx.call("browser.newTab", {
-          sessionId: sessionKeyValue,
-          url,
-          activate: params.activate !== false
-        });
-        const tab = {
-          id: String(created?.tabId ?? ""),
-          url: created?.url ?? url ?? "",
-          title: ""
-        };
-        b.tabs.push(tab);
-        b.activeTabId = tab.id;
-        await showEngine(ctx, tab.id, true, sessionKey ?? panelSession);
-        return `\u5DF2\u65B0\u5EFA\u6807\u7B7E\u9875 [${tab.id}]${tab.url ? ` \u2014 ${tab.url}` : ""}`;
       }
-      case "browser_tab_switch": {
-        const tabId = String(params.tabId ?? "").trim();
-        if (!tabId) throw new Error("browser_tab_switch: missing tabId");
-        await ctx.call("browser.activateTab", { sessionId: bucketKey(sessionKey), tabId });
-        const b = bucketFor(bucketKey(sessionKey));
-        b.activeTabId = tabId;
-        await showEngine(ctx, tabId, true, sessionKey ?? panelSession);
-        const row = b.tabs.find((t) => t.id === tabId);
-        return `\u5DF2\u5207\u6362\u5230\u6807\u7B7E\u9875 [${tabId}]${row?.title ? ` \u2014 ${row.title}` : ""}`;
+      const actStartedAt = Date.now();
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i] && typeof steps[i] === "object" ? steps[i] : {};
+        try {
+          const line = await runActStep(step, ctx, tid, sessionKey);
+          effects.push(line);
+          log.push(`${i + 1}. ${line}`);
+        } catch (err) {
+          failedAt = i;
+          failMsg = prettyStepLine(zhError(err instanceof Error ? err.message : String(err)), stepTarget(step));
+          log.push(`${i + 1}. \u5931\u8D25\uFF1A${failMsg}`);
+          break;
+        }
       }
-      case "browser_tab_close": {
-        const tabId = String(params.tabId ?? "").trim();
-        if (!tabId) throw new Error("browser_tab_close: missing tabId");
-        const hostTab = hostOfEngine(tabId);
-        if (hostTab && sessionOfHost(hostTab) === (sessionKey ?? panelSession)) {
-          unbindHostTab(hostTab);
-          await ctx.call("panel.close", { panelId: "browser", tabId: hostTab }).catch(() => {
-          });
+      noteBrowserOp(
+        telemetry,
+        "browser.act",
+        Date.now() - actStartedAt,
+        `${steps.length} \u6B65${failedAt >= 0 ? ` \xB7 \u7B2C ${failedAt + 1} \u6B65\u5931\u8D25` : ""}`
+      );
+      const stateStartedAt = Date.now();
+      const state = await ctx.call(
+        "browser.getState",
+        tid ? { tabId: tid } : {}
+      );
+      const actRawSnapshot = String(state?.snapshot ?? "");
+      const actSnapTruncated = actRawSnapshot.length > SNAPSHOT_MAX_CHARS;
+      noteBrowserOp(
+        telemetry,
+        "browser.snapshot",
+        Date.now() - stateStartedAt,
+        `${actRawSnapshot.length} \u5B57${actSnapTruncated ? "\uFF08\u622A\u65AD\uFF09" : ""}`
+      );
+      const recipeName = params.recipe ? String(params.recipe).trim() : "";
+      telemetry.browser = {
+        ...telemetry.browser ?? {},
+        site: siteOf(state?.url ?? ""),
+        steps: steps.length,
+        ...failedAt >= 0 ? { failedStep: failedAt + 1 } : {},
+        ...recipeName ? { recipe: recipeName, recipeReplay: true } : {},
+        truncated: actSnapTruncated,
+        observe: {
+          shown: countSnapshotElements(actRawSnapshot),
+          mode: actSnapTruncated ? "truncated" : "full"
         }
-        await ctx.call("browser.closeTab", { tabId });
-        challengeByEngine.delete(tabId);
-        const closeKey = bucketKey(sessionKey);
-        const b = bucketFor(closeKey);
-        b.tabs = b.tabs.filter((t) => t.id !== tabId);
-        if (b.activeTabId === tabId) {
-          b.activeTabId = b.tabs.find((t) => !t.evicted)?.id ?? null;
-        }
-        if (hostToEngine.size) pushHostTabs(ctx, closeKey);
-        else pushTabs(ctx);
-        return `\u5DF2\u5173\u95ED\u6807\u7B7E\u9875 [${tabId}]`;
-      }
-      case "browser_get_state": {
-        const state = await ctx.call("browser.getState", tid ? { tabId: tid } : {});
-        const lines = [
-          `\u5F53\u524D\u9875\u9762: ${state?.url ?? "(about:blank)"}${state?.title ? ` \u2014 ${state.title}` : ""}`
-        ];
-        if (state?.snapshot) {
-          const snap = state.snapshot.length > SNAPSHOT_MAX_CHARS ? `${state.snapshot.slice(0, SNAPSHOT_MAX_CHARS)}
-\u2026(\u5FEB\u7167\u5DF2\u622A\u65AD,\u8981\u627E\u5177\u4F53\u5143\u7D20\u7528 browser_find)` : state.snapshot;
-          lines.push("", "\u53EF\u4EA4\u4E92\u5143\u7D20(\u5F15\u7528 ref \u53EF\u76F4\u63A5\u4F20\u7ED9 browser_click / browser_fill):", snap);
-        }
-        return lines.join("\n");
-      }
-      case "browser_find": {
-        const query = String(params.query ?? "").trim();
-        if (!query) throw new Error("missing query");
-        const matches = await ctx.call("browser.find", { query, ...tid ? { tabId: tid } : {} });
-        if (matches.length === 0) return `\u9875\u9762\u4E0A\u6CA1\u6709\u5339\u914D "${query}" \u7684\u5143\u7D20`;
-        return matches.map((m) => `[${m.role}] "${m.text}" (${m.section}, \u5339\u914D\u5EA6 ${m.score})`).join("\n");
-      }
-      case "browser_act": {
-        const rawSteps = Array.isArray(params.steps) ? params.steps : [];
-        if (rawSteps.length === 0) throw new Error("steps \u4E0D\u80FD\u4E3A\u7A7A");
-        const steps = rawSteps.slice(0, 12);
-        const log = [];
-        const effects = [];
-        let failedAt = -1;
-        let failMsg = "";
-        const namedForTargets = params.recipe ? String(params.recipe).trim() : "";
-        if (namedForTargets) {
-          const rec = recipes.find((r) => r.name === namedForTargets);
-          if (rec && rec.steps.length === steps.length) {
-            for (let i = 0; i < steps.length; i++) {
-              const st = steps[i];
-              const target = rec.steps[i].target;
-              if (typeof st.click === "string") st.click = target;
-              else if (st.fill && typeof st.fill === "object") st.fill.selector = target;
-              else if (st.select && typeof st.select === "object") st.select.selector = target;
-              else if (st.upload && typeof st.upload === "object") st.upload.selector = target;
-              else if (typeof st.hover === "string") st.hover = target;
-            }
-          }
-        }
-        for (let i = 0; i < steps.length; i++) {
-          const step = steps[i] && typeof steps[i] === "object" ? steps[i] : {};
-          try {
-            const line = await runActStep(step, ctx, tid, sessionKey);
-            effects.push(line);
-            log.push(`${i + 1}. ${line}`);
-          } catch (err) {
-            failedAt = i;
-            failMsg = prettyStepLine(zhError(err instanceof Error ? err.message : String(err)), stepTarget(step));
-            log.push(`${i + 1}. \u5931\u8D25\uFF1A${failMsg}`);
-            break;
-          }
-        }
-        const state = await ctx.call(
-          "browser.getState",
-          tid ? { tabId: tid } : {}
+      };
+      let creditedId = null;
+      if (recipeName) {
+        const currentOrigin = originOfUrl(state?.url ?? "");
+        const known = recipes.find(
+          (r) => r.name === recipeName && r.status !== "draft" && (!currentOrigin || r.origin === currentOrigin)
         );
-        const recipeName = params.recipe ? String(params.recipe).trim() : "";
-        let creditedId = null;
-        if (recipeName) {
-          const currentOrigin = originOfUrl(state?.url ?? "");
-          const known = recipes.find(
-            (r) => r.name === recipeName && (!currentOrigin || r.origin === currentOrigin)
-          );
-          const kindOf = /* @__PURE__ */ __name((st) => typeof st.click === "string" ? "click" : st.fill ? "fill" : st.select ? "select" : st.upload ? "upload" : typeof st.hover === "string" ? "hover" : "wait", "kindOf");
-          const sameShape = !!known && steps.length === known.steps.length && steps.every((st, i) => kindOf(st ?? {}) === known.steps[i].kind);
-          if (known && sameShape) {
-            if (failedAt < 0) {
-              known.uses += 1;
-              known.lastOk = Date.now();
-              known.failures = 0;
-              delete known.lastError;
-              promoteIfEarned(known);
-              creditedId = known.id;
-            } else {
-              known.failures += 1;
-              known.lastError = { step: failedAt + 1, message: failMsg.slice(0, 300), at: Date.now() };
-            }
-            await save(ctx, RECIPES_KEY, recipes, "recipes");
-          }
-        }
-        if (failedAt < 0) {
-          await recordRecipe(
-            ctx,
-            steps,
-            effects,
-            state?.url,
-            params.name ? String(params.name) : void 0,
-            state?.title,
-            tid,
-            creditedId
-          );
-        }
-        const runOrigin = originOfUrl(state?.url ?? "");
-        const injection = lastInjected.get(`${sessionKey ?? ""}|${siteOf(runOrigin)}`);
-        const injectedIds = injection && Date.now() - injection.at < INJECTION_TTL_MS ? injection.ids : [];
-        await recordRun(ctx, {
-          at: Date.now(),
-          origin: runOrigin,
-          ok: failedAt < 0,
-          steps: steps.length,
-          failedStep: failedAt < 0 ? 0 : failedAt + 1,
-          ...failedAt >= 0 ? { error: failMsg } : {},
-          ...recipeName ? { recipeName } : {},
-          injected: injectedIds
-        });
-        const head = failedAt < 0 ? `\u5DF2\u5B8C\u6210 ${steps.length} \u6B65` : `\u7B2C ${failedAt + 1} \u6B65\u5931\u8D25\uFF0C\u4E4B\u540E ${steps.length - failedAt - 1} \u6B65\u6CA1\u6709\u6267\u884C`;
-        const lines = [
-          head,
-          ...log,
-          "",
-          `\u5F53\u524D\u9875\u9762: ${state?.url ?? "(about:blank)"}${state?.title ? ` \u2014 ${state.title}` : ""}`
-        ];
-        if (state?.snapshot) {
-          const snap = state.snapshot.length > SNAPSHOT_MAX_CHARS ? `${state.snapshot.slice(0, SNAPSHOT_MAX_CHARS)}
-\u2026(\u5FEB\u7167\u5DF2\u622A\u65AD,\u8981\u627E\u5177\u4F53\u5143\u7D20\u7528 browser_find)` : state.snapshot;
-          lines.push("", "\u53EF\u4EA4\u4E92\u5143\u7D20:", snap);
-        }
-        const hint = failedAt < 0 ? memoryLearningHint(sessionKey, siteOf(state?.url ?? ""), steps.length) : "";
-        return lines.join("\n") + hint;
-      }
-      case "browser_click": {
-        const selector = String(params.selector ?? "").trim();
-        if (!selector) throw new Error("missing selector");
-        const r = await ctx.call("browser.click", {
-          selector,
-          ...params.dialog === "accept" ? { dialog: "accept" } : {},
-          ...sessionKey ? { sessionId: sessionKey } : {},
-          ...tid ? { tabId: tid } : {}
-        });
-        return actionResult(`\u70B9\u51FB "${selector}"`, r);
-      }
-      case "browser_upload": {
-        const selector = String(params.selector ?? "").trim();
-        if (!selector) throw new Error("missing selector");
-        const files = Array.isArray(params.files) ? params.files.map(String) : [];
-        if (!files.length) throw new Error("missing files");
-        const r = await ctx.call(
-          "browser.upload",
-          { selector, files, ...tid ? { tabId: tid } : {} }
-        );
-        if (!r.attached) throw new Error(r.error ?? "\u4E0A\u4F20\u5931\u8D25");
-        return `\u5DF2\u628A ${r.files.join("\u3001")} \u4EA4\u7ED9 "${selector}"\uFF08${r.via === "input" ? "\u76F4\u63A5\u5199\u5165\u6587\u4EF6\u6846" : "\u62E6\u622A\u6587\u4EF6\u9009\u62E9\u6846"}\uFF09${r.effect ? ` \xB7 ${r.effect}` : ""}`;
-      }
-      case "browser_fill": {
-        const selector = String(params.selector ?? "").trim();
-        if (!selector) throw new Error("missing selector");
-        const r = await ctx.call("browser.fill", {
-          selector,
-          value: String(params.value ?? ""),
-          ...tid ? { tabId: tid } : {}
-        });
-        return actionResult(`\u586B\u5199 "${selector}"`, r);
-      }
-      case "browser_hover": {
-        const selector = String(params.selector ?? "").trim();
-        if (!selector) throw new Error("missing selector");
-        const r = await ctx.call("browser.hover", {
-          selector,
-          ...tid ? { tabId: tid } : {}
-        });
-        return actionResult(`\u60AC\u505C "${selector}"`, r);
-      }
-      case "browser_select": {
-        const selector = String(params.selector ?? "").trim();
-        if (!selector) throw new Error("missing selector");
-        const r = await ctx.call("browser.select", {
-          selector,
-          value: String(params.value ?? ""),
-          ...tid ? { tabId: tid } : {}
-        });
-        return actionResult(`\u5728 "${selector}" \u9009\u4E2D "${params.value}"`, r);
-      }
-      case "browser_scroll": {
-        const r = await ctx.call("browser.scroll", {
-          direction: params.direction,
-          amount: params.amount,
-          ...tid ? { tabId: tid } : {}
-        });
-        return `\u5DF2${r.direction === "up" ? "\u5411\u4E0A" : "\u5411\u4E0B"}\u6EDA\u52A8 ${r.amount}px`;
-      }
-      case "browser_evaluate": {
-        const expression = String(params.expression ?? "");
-        if (!expression.trim()) throw new Error("missing expression");
-        const r = await ctx.call("browser.evaluate", {
-          expression,
-          ...tid ? { tabId: tid } : {}
-        });
-        return typeof r.result === "string" ? r.result : JSON.stringify(r.result);
-      }
-      case "browser_walk": {
-        const goal = String(params.goal ?? "").trim();
-        if (!goal) throw new Error("missing goal");
-        const r = await ctx.call(
-          "browser.walk",
-          { goal, maxSteps: params.maxSteps, ...tid ? { tabId: tid } : {} },
-          { timeoutMs: NAVIGATE_TIMEOUT_MS }
-        );
-        const stepLines = r.steps.map((s, i) => `${i + 1}. \u70B9\u51FB "${s.text}"${s.ok === false ? " \u2717" : ""}`);
-        const head = r.reached ? `\u5DF2\u5230\u8FBE\u76EE\u6807 "${goal}"` : `\u672A\u80FD\u5230\u8FBE\u76EE\u6807 "${goal}"`;
-        return [head, `\u5F53\u524D: ${r.url ?? "?"}`, ...stepLines].join("\n");
-      }
-      case "browser_screenshot": {
-        const shot = await ctx.call("browser.screenshot", {
-          fullPage: params.fullPage === true,
-          ...tid ? { tabId: tid } : {}
-        });
-        if (!shot?.base64) throw new Error("screenshot failed: the host returned no image data");
-        const kb = Math.round(shot.base64.length * 3 / 4 / 1024);
-        const mimeType = shot.mimeType ?? "image/png";
-        return {
-          content: [
-            { type: "text", text: `\u622A\u56FE\u5B8C\u6210 (${kb} KB ${mimeType === "image/jpeg" ? "JPEG" : "PNG"})` },
-            { type: "image", data: shot.base64, mimeType }
-          ]
-        };
-      }
-      // ── Where have we been, what did the user keep ──
-      case "browser_history_search": {
-        const query = String(params.query ?? "").trim();
-        const limit = clampLimit(params.limit, HISTORY_TOOL_LIMIT, 100);
-        const tokens = tokensOf(query);
-        const rows = history.filter((e) => matchesQuery(e, tokens)).slice(0, limit);
-        if (rows.length === 0) {
-          return query ? `\u5386\u53F2\u8BB0\u5F55\u91CC\u6CA1\u6709\u5339\u914D "${query}" \u7684\u9875\u9762(\u5171 ${history.length} \u6761)` : "\u5386\u53F2\u8BB0\u5F55\u662F\u7A7A\u7684\u2014\u2014\u8FD8\u6CA1\u6709\u6253\u5F00\u8FC7\u4EFB\u4F55\u7F51\u9875\u3002";
-        }
-        return rows.map(
-          (e, i) => `${i + 1}. ${e.title || "(\u65E0\u6807\u9898)"}
-   ${e.url} \xB7 ${formatWhen(e.lastVisitedAt)} \xB7 \u8BBF\u95EE ${e.visits} \u6B21`
-        ).join("\n");
-      }
-      case "browser_recipes": {
-        const raw = String(params.origin ?? "").trim();
-        let site = recipes;
-        if (raw) {
-          if (raw.includes("://")) {
-            const origin = originOfUrl(normalizeUrl(raw));
-            site = recipes.filter((r) => r.origin === origin);
+        const kindOf = /* @__PURE__ */ __name((st) => typeof st.click === "string" ? "click" : st.fill ? "fill" : st.select ? "select" : st.upload ? "upload" : typeof st.hover === "string" ? "hover" : "wait", "kindOf");
+        const sameShape = !!known && steps.length === known.steps.length && steps.every((st, i) => kindOf(st ?? {}) === known.steps[i].kind);
+        if (known && sameShape) {
+          if (failedAt < 0) {
+            known.uses += 1;
+            known.lastOk = Date.now();
+            known.failures = 0;
+            delete known.lastError;
+            promoteIfEarned(known);
+            creditedId = known.id;
           } else {
-            const wanted = siteOf(normalizeUrl(raw));
-            site = recipes.filter((r) => r.site === wanted);
+            known.failures += 1;
+            known.lastError = { step: failedAt + 1, message: failMsg.slice(0, 300), at: Date.now() };
           }
+          await save(ctx, RECIPES_KEY, recipes, "recipes");
         }
-        if (site.length === 0) {
-          return "\u8FD8\u6CA1\u6709\u8BB0\u5F55\u4EFB\u4F55\u5FEB\u6377\u64CD\u4F5C\u3002\u6536\u85CF\u4E00\u4E2A\u7AD9\u70B9\u5E76\u5728\u4E0A\u9762\u6210\u529F\u6267\u884C\u4E00\u6B21 browser_act \u540E\u4F1A\u81EA\u52A8\u8BB0\u5F55\u3002";
-        }
-        return site.map((r) => {
-          const stale = r.failures >= 2 ? " [\u5DF2\u5931\u6548]" : "";
-          const draft = r.status === "draft" ? " [\u8349\u7A3F\uFF1A\u53EA\u6210\u529F\u8FC7\u4E00\u6B21\uFF0C\u7B49\u7528\u6237\u786E\u8BA4\u6216\u518D\u6210\u529F\u4E00\u6B21\u624D\u542F\u7528]" : "";
-          const broke = r.lastError ? `
-  \u4E0A\u6B21\u5931\u8D25\u5728\u7B2C ${r.lastError.step} \u6B65\uFF1A${r.lastError.message}\uFF08${formatWhen(
-            r.lastError.at
-          )}\uFF09\uFF1B\u90A3\u4E00\u6B65\u591A\u534A\u5DF2\u7ECF\u53D8\u4E86\uFF0C\u53EF\u4EE5\u8DF3\u8FC7\u5B83\u81EA\u5DF1\u64CD\u4F5C\uFF0C\u6216\u8BA9\u7528\u6237\u4FEE\u8FD9\u6761\u914D\u65B9` : "";
-          return [
-            `${r.name}\uFF08${r.site || r.origin}\uFF0C${r.paths && r.paths.length ? r.paths.join("\u3001") + " \xB7 " : ""}${r.steps.length} \u6B65\uFF0C\u7528\u8FC7 ${r.uses} \u6B21\uFF0C\u4E0A\u6B21\u6210\u529F ${formatWhen(r.lastOk)}\uFF09${stale}${draft}`,
-            ...r.steps.map(
-              (st, i) => `  ${i + 1}. ${st.kind} ${prettyTarget(st.target)}${st.value ? ` = ${st.value}` : ""}${st.expect ? ` \uFF5C\u9884\u671F\uFF1A${st.expect}` : ""}`
-            )
-          ].join("\n") + broke;
-        }).join("\n\n") + "\n\n\u6309 browser_act \u7684\u683C\u5F0F\u6267\u884C\uFF0C\u628A {{n}} \u6362\u6210\u8FD9\u6B21\u7684\u5B9E\u9645\u503C\uFF1B\u67D0\u4E00\u6B65\u7684\u9884\u671F\u5BF9\u4E0D\u4E0A\u5C31\u7ACB\u523B\u505C\u4E0B\u3001\u81EA\u5DF1\u91CD\u65B0\u64CD\u4F5C\u3002\u6807\u4E86\u300C\u8349\u7A3F\u300D\u7684\u4E0D\u8981\u81EA\u52A8\u6267\u884C\uFF1A\u5B83\u53EA\u6210\u529F\u8FC7\u4E00\u6B21\uFF0C\u5148\u8BA9\u7528\u6237\u5728\u9762\u677F\u91CC\u786E\u8BA4\u3002";
       }
-      case "browser_recipe_delete": {
-        const name2 = String(params.name ?? "").trim();
-        const id = String(params.id ?? "").trim();
-        if (!name2 && !id) throw new Error("\u9700\u8981 name \u6216 id");
-        const target = recipes.find((r) => id && r.id === id || name2 && r.name === name2);
-        if (!target) throw new Error(`\u6CA1\u6709\u627E\u5230\u914D\u65B9\uFF1A${id || name2}`);
-        recipes = recipes.filter((r) => r !== target);
-        await save(ctx, RECIPES_KEY, recipes, "recipes");
-        broadcast(ctx, "ui.recipesChanged", { recipes });
-        return `\u5DF2\u5220\u9664\u914D\u65B9\u300C${target.name}\u300D\uFF08${target.origin}\uFF09`;
-      }
-      case "browser_favorites_list": {
-        if (favorites.length === 0) {
-          return "\u7528\u6237\u8FD8\u6CA1\u6709\u6536\u85CF\u4EFB\u4F55\u7F51\u7AD9(\u6D4F\u89C8\u5668\u9762\u677F\u5730\u5740\u680F\u5DE6\u8FB9\u7684\u661F\u6807\u6309\u94AE\u53EF\u4EE5\u6536\u85CF)\u3002";
-        }
-        return favorites.map((f, i) => {
-          const count = liveNotes(originOfUrl(f.url)).length;
-          return `${i + 1}. ${f.title || "(\u65E0\u6807\u9898)"}
-   ${f.url}${count ? ` \xB7 \u672C\u7AD9\u8BB0\u5FC6 ${count} \u6761` : ""}`;
-        }).join("\n");
-      }
-      /**
-       * The user's own long-term writing about a site. This tool reads it, and
-       * writes ONLY on request ("记住……"): memory the model invents is
-       * worse than none, because it outlives the turn that invented it.
-       */
-      case "browser_site_memory": {
-        const action = String(params.action ?? "list").trim();
-        const rawUrl = String(params.url ?? "").trim();
-        const url = rawUrl ? normalizeUrl(rawUrl) : lastUrl;
-        const origin = originOfUrl(url);
-        if (!origin) throw new Error("\u8FD8\u6CA1\u6709\u6253\u5F00\u7684\u7F51\u9875\uFF1A\u5148 browser_navigate\uFF0C\u6216\u4F20 url");
-        const site = siteOf(url) || origin;
-        const mine = notesForSite(site);
-        const favorited = trustedSite(site);
-        if (action === "list") {
-          if (mine.length === 0) {
-            return `\u7528\u6237\u8FD8\u6CA1\u6709\u7ED9 ${site} \u5199\u8FC7\u672C\u7AD9\u8BB0\u5FC6\u3002` + (favorited ? '\u53EF\u4EE5\u5728\u6D4F\u89C8\u5668\u9762\u677F\u5730\u5740\u680F\u4E0B\u62C9\u7684\u300C\u672C\u7AD9\u8BB0\u5FC6\u300D\u91CC\u5199\uFF1B\u4ED6\u660E\u786E\u8BA9\u4F60\u8BB0\u65F6\uFF0C\u4E5F\u53EF\u4EE5\u7528 action:"add" \u8BB0\u4E00\u6761\u3002' : "\uFF08\u672C\u7AD9\u672A\u6536\u85CF\uFF0C\u5199\u4E86\u6682\u65F6\u4E5F\u4E0D\u4F1A\u63D0\u4F9B\u7ED9\u4F60\u3002\uFF09");
-          }
-          return `\u672C\u7AD9\u8BB0\u5FC6 \xB7 ${site} \xB7 ${mine.length} \u6761` + (favorited ? "\uFF08\u5DF2\u6536\u85CF\uFF0C\u5BFC\u822A\u5230\u672C\u7AD9\u65F6\u4F1A\u81EA\u52A8\u63D0\u4F9B\uFF09" : "\uFF08\u672C\u7AD9\u672A\u6536\u85CF\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u63D0\u4F9B\uFF09") + "\n" + mine.map((n, i) => {
-            const state = n.suspect ? "\uFF08\u53EF\u7591\uFF1AAI \u62A5\u544A\u4E0E\u9875\u9762\u4E0D\u7B26\uFF0C\u6682\u505C\u63D0\u4F9B\uFF09" : n.enabled === false ? "\uFF08\u5DF2\u505C\u7528\uFF09" : n.verified === false ? "\uFF08\u5F85\u786E\u8BA4\uFF09" : "";
-            const by = n.by === "agent" ? "\uFF08AI \u8BB0\u7684\uFF09" : "";
-            return `${i + 1}. [${n.id}] ${n.text}${state}${by}`;
-          }).join("\n") + "\n\n\u8FD9\u4E9B\u662F\u7528\u6237\u6C89\u6DC0\u7684\u957F\u671F\u77E5\u8BC6\uFF0C\u4E0D\u662F\u9875\u9762\u5B9E\u65F6\u72B6\u6001\uFF1B\u4E0E\u9875\u9762\u4E0D\u7B26\u65F6\u4EE5\u9875\u9762\u4E3A\u51C6\uFF0C\u7528 dispute \u62A5\u544A\u54EA\u6761\u4E0D\u5BF9\uFF08\u5B83\u4F1A\u88AB\u6807\u4E3A\u53EF\u7591\u3001\u6682\u505C\u63D0\u4F9B\uFF09\u3002" + (mine.some((n) => n.verified === false) ? "\u6807\u7740\u300C\u5F85\u786E\u8BA4\u300D\u7684\u662F\u4F60\u81EA\u5DF1\u89C2\u5BDF\u5230\u3001\u7528\u6237\u8FD8\u6CA1\u786E\u8BA4\u7684\uFF0C\u5F15\u7528\u65F6\u8981\u8BF4\u660E\u3002" : "");
-        }
-        if (action === "add") {
-          const note = await addSiteNote(ctx, url, String(params.text ?? ""), "agent");
-          return `\u5DF2\u8BB0\u4E3A\u5F85\u786E\u8BA4\uFF08${site}\uFF0C\u7B2C ${mine.length + 1} \u6761\uFF09\uFF1A${note.text}` + (favorited ? "\u3002\u4E0B\u6B21\u8FDB\u5165\u672C\u7AD9\u4F1A\u5E26\u4E0A\uFF0C\u4F46\u6807\u6CE8\u4E3A\u672A\u786E\u8BA4\uFF1B\u7528\u6237\u5728\u9762\u677F\u91CC\u786E\u8BA4\u540E\u624D\u8F6C\u6B63\u3002" : "\u3002\u672C\u7AD9\u8FD8\u6CA1\u88AB\u6536\u85CF\uFF0C\u6536\u85CF\u540E\u624D\u4F1A\u5E26\u4E0A\u3002");
-        }
-        if (action === "update") {
-          const id = String(params.id ?? "").trim();
-          const target = mine.find((n) => n.id === id);
-          if (!target) throw new Error(`\u672C\u7AD9\u6CA1\u6709\u8FD9\u6761\u8BB0\u5FC6\uFF1A${id || "\uFF08\u7F3A id\uFF09"}`);
-          if (target.verified !== false) {
-            throw new Error(
-              "\u8FD9\u6761\u8BB0\u5FC6\u7528\u6237\u5DF2\u7ECF\u786E\u8BA4\u8FC7\uFF0C\u53EA\u6709\u7528\u6237\u81EA\u5DF1\u80FD\u6539\uFF1B\u8981\u4FEE\u8BA2\u5C31\u7528 add \u8BB0\u4E00\u6761\u65B0\u7684\u5019\u9009\uFF0C\u5E76\u5728\u56DE\u590D\u91CC\u8BF4\u660E"
-            );
-          }
-          if (target.suspect) throw new Error("\u8FD9\u6761\u8BB0\u5FC6\u5DF2\u88AB\u6807\u4E3A\u53EF\u7591\uFF0C\u7B49\u7528\u6237\u5728\u9762\u677F\u91CC\u5904\u7406");
-          const note = await updateSiteNote(
-            ctx,
-            id,
-            { text: params.text, enabled: params.enabled },
-            "agent"
-          );
-          return `\u5DF2\u66F4\u65B0\u8BB0\u5FC6 [${note.id}]\uFF1A${note.text}${note.enabled === false ? "\uFF08\u5DF2\u505C\u7528\uFF09" : ""}`;
-        }
-        if (action === "dispute") {
-          const id = String(params.id ?? "").trim();
-          const target = mine.find((n) => n.id === id);
-          if (!target) throw new Error(`\u672C\u7AD9\u6CA1\u6709\u8FD9\u6761\u8BB0\u5FC6\uFF1A${id || "\uFF08\u7F3A id\uFF09"}`);
-          const note = await disputeSiteNote(ctx, id, String(params.reason ?? ""), url);
-          return `\u5DF2\u628A\u8FD9\u6761\u8BB0\u5FC6\u6807\u4E3A\u53EF\u7591\u3001\u6682\u505C\u63D0\u4F9B\uFF1A${note.text}
-\u539F\u56E0\uFF1A${note.suspect?.reason}
-\u7528\u6237\u4F1A\u5728\u9762\u677F\u91CC\u786E\u8BA4\u6216\u4FEE\u6B63\uFF1B\u73B0\u5728\u8BF7\u6309\u9875\u9762\u5B9E\u9645\u60C5\u51B5\u81EA\u5DF1\u64CD\u4F5C\uFF0C\u5E76\u5728\u56DE\u590D\u91CC\u8BF4\u660E\u3002`;
-        }
-        if (action === "remove") {
-          const id = String(params.id ?? "").trim();
-          const target = mine.find((n) => n.id === id);
-          if (!target) throw new Error(`\u672C\u7AD9\u6CA1\u6709\u8FD9\u6761\u8BB0\u5FC6\uFF1A${id || "\uFF08\u7F3A id\uFF09"}`);
-          if (target.verified !== false) {
-            throw new Error("\u8FD9\u6761\u8BB0\u5FC6\u7528\u6237\u5DF2\u7ECF\u786E\u8BA4\u8FC7\uFF0C\u53EA\u6709\u7528\u6237\u81EA\u5DF1\u80FD\u5220");
-          }
-          const note = await removeSiteNote(ctx, id);
-          return `\u5DF2\u5220\u9664\u8FD9\u6761\u8BB0\u5FC6\uFF1A${note.text}`;
-        }
-        throw new Error(`\u672A\u77E5 action\uFF1A${action}\uFF08list / add / update / dispute / remove\uFF09`);
-      }
-      /**
-       * Cross-site routines the user repeats. A workflow is a readable
-       * checklist pointing at sites and recipes — the agent still drives each
-       * step, so nothing here can bypass a login or a confirmation gate.
-       */
-      case "browser_workflow": {
-        const action = String(params.action ?? "list").trim();
-        if (action === "list") {
-          if (workflows.length === 0) {
-            return "\u8FD8\u6CA1\u6709\u4FDD\u5B58\u4EFB\u4F55\u8DE8\u7F51\u7AD9\u5DE5\u4F5C\u6D41\u3002\u7528\u6237\u8BF4\u300C\u8BB0\u4F4F\u8FD9\u5957\u6D41\u7A0B\u300D\u65F6\uFF0C\u53EF\u4EE5\u7528 add \u628A\u6B65\u9AA4\u8BB0\u4E0B\u6765\uFF08\u6BCF\u6B65\u4E00\u53E5\u8BDD\uFF0C\u6CE8\u660E\u7F51\u7AD9/\u914D\u65B9\uFF09\u3002";
-          }
-          return workflows.map((w, i) => {
-            const lines = w.steps.map(
-              (s, j) => `  ${j + 1}. ${s.site ? `[${s.site}] ` : ""}${s.text}${s.recipe ? `\uFF08\u7528\u914D\u65B9\u300C${s.recipe}\u300D\uFF09` : ""}`
-            );
-            const meta = `\u7528\u8FC7 ${w.uses} \u6B21` + (w.lastOk ? `\uFF0C\u4E0A\u6B21\u6210\u529F ${formatWhen(w.lastOk)}` : "") + (w.lastError ? `\uFF1B\u4E0A\u6B21\u5931\u8D25 ${formatWhen(w.lastError.at)}\uFF1A${w.lastError.message}` : "");
-            return `${i + 1}. [${w.id}] ${w.name}\uFF08${w.steps.length} \u6B65 \xB7 ${meta}\uFF09
-${lines.join("\n")}`;
-          }).join("\n\n") + '\n\n\u6309\u987A\u5E8F\u6267\u884C\uFF0C\u6BCF\u4E00\u6B65\u7528\u5BF9\u5E94\u7F51\u7AD9\u7684\u914D\u65B9\u6216 browser_act\uFF1B\u505A\u5B8C\u7528 action:"mark" \u62A5\u544A\u7ED3\u679C\uFF08ok\u3001error\uFF09\u3002\u5DE5\u4F5C\u6D41\u53EA\u662F\u6E05\u5355\uFF0C\u771F\u6B63\u64CD\u4F5C\u4ECD\u8D70\u6B63\u5E38\u5DE5\u5177\u2014\u2014\u767B\u5F55\u3001\u9A8C\u8BC1\u7801\u3001\u786E\u8BA4\u6846\u4ECD\u7136\u4EA4\u7ED9\u7528\u6237\u3002';
-        }
-        if (action === "add") {
-          const workflow = await addWorkflow(
-            ctx,
-            String(params.name ?? ""),
-            normalizeWorkflowSteps(params.steps),
-            "agent"
-          );
-          return `\u5DF2\u4FDD\u5B58\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D\uFF08${workflow.steps.length} \u6B65\uFF09\u3002\u7528\u6237\u53EF\u4EE5\u5728\u8BB0\u5FC6\u4E2D\u5FC3\u91CC\u6838\u5BF9\u548C\u4FEE\u6539\u3002`;
-        }
-        if (action === "update") {
-          const workflow = await updateWorkflow(
-            ctx,
-            String(params.id ?? ""),
-            {
-              ...typeof params.name === "string" ? { name: params.name } : {},
-              ...params.steps !== void 0 ? { steps: normalizeWorkflowSteps(params.steps) } : {}
-            },
-            "agent"
-          );
-          return `\u5DF2\u66F4\u65B0\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D\u3002`;
-        }
-        if (action === "remove") {
-          const workflow = await removeWorkflow(ctx, String(params.id ?? ""));
-          return `\u5DF2\u5220\u9664\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D\u3002`;
-        }
-        if (action === "mark") {
-          const workflow = await markWorkflow(
-            ctx,
-            String(params.id ?? ""),
-            params.ok === true,
-            String(params.error ?? "")
-          );
-          return `\u5DF2\u8BB0\u5F55\uFF1A\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D${params.ok === true ? "\u6210\u529F" : "\u5931\u8D25"}\uFF08\u7B2C ${workflow.uses} \u6B21\u4F7F\u7528\uFF09\u3002`;
-        }
-        throw new Error(`\u672A\u77E5 action\uFF1A${action}\uFF08list / add / update / remove / mark\uFF09`);
-      }
-      /**
-       * Deterministic reading recipes. A collection stores where to look, not
-       * what was there: every run reads the page fresh and returns only the
-       * named fields, so no page snapshot ever reaches the model.
-       */
-      case "browser_collect": {
-        const action = String(params.action ?? "list").trim();
-        const by = "agent";
-        if (action === "list") {
-          if (collections.length === 0) {
-            return "\u8FD8\u6CA1\u6709\u91C7\u96C6\u914D\u65B9\u3002\u5148\u6D4F\u89C8\u9875\u9762\u3001\u7528 browser_evaluate \u9A8C\u8BC1\u9009\u62E9\u5668\uFF0C\u518D\u628A\u300C\u6253\u5F00\u54EA\u4E2A\u9875\u9762\u3001\u53D6\u54EA\u4E9B\u5B57\u6BB5\u300D\u7528 add \u8BB0\u4E0B\u6765\u3002";
-          }
-          return collections.map((c, i) => {
-            const fields = c.list.fields.map((f) => f.key).join(" / ");
-            const detailFields = c.detail ? `\uFF0C\u8FDB\u524D ${c.detail.count} \u6761\u53D6 ${c.detail.fields.map((f) => f.key).join(" / ")}` : "";
-            const locked = trustedSite(c.site) ? "" : " [\u672A\u6388\u6743\uFF1A\u5148\u6536\u85CF\u672C\u7AD9]";
-            const status = (c.failures >= 2 ? " [\u5DF2\u5931\u6548]" : c.lastError ? ` [\u4E0A\u6B21\u5931\u8D25\uFF1A${c.lastError.message}]` : c.lastOk ? ` [\u4E0A\u6B21\u6210\u529F ${formatWhen(c.lastOk)}]` : "") + locked;
-            const paramNames = c.params ?? collectionUrlParams(c.url);
-            const paramNote = paramNames.length ? ` \xB7 \u53C2\u6570 ${paramNames.join(" / ")}\uFF08run \u65F6\u4F20 values\uFF09` : "";
-            return `${i + 1}. [${c.id}] ${c.name}\uFF08${c.site} \xB7 \u5217\u8868\u53D6 ${fields}${detailFields} \xB7 \u7528\u8FC7 ${c.uses} \u6B21${paramNote}\uFF09${status}
-   ${c.url}`;
-          }).join("\n") + '\n\n\u7528 action:"run" \u548C id \u8FD0\u884C\uFF1A\u5B83\u5728\u6D4F\u89C8\u5668\u91CC\u771F\u5B9E\u5BFC\u822A\u5E76\u53EA\u8FD4\u56DE\u8FD9\u4E9B\u5B57\u6BB5\uFF0C\u4E0D\u4EA7\u751F\u9875\u9762\u5FEB\u7167\u3002\u8BFB\u89C4\u5219\uFF1A\u5217\u8868\u5B57\u6BB5\u53D6\u4E0D\u5230\u5C31\u505C\u4E0B\u68C0\u67E5\u9009\u62E9\u5668\uFF1B\u8FDE\u7EED\u5931\u8D25\u4E24\u6B21\u4F1A\u6807\u4E3A\u5931\u6548\u3002';
-        }
-        if (action === "add") {
-          const collection = await addCollection(ctx, params, by);
-          return `\u5DF2\u4FDD\u5B58\u91C7\u96C6\u914D\u65B9\u300C${collection.name}\u300D\uFF08${collection.site}\uFF09\uFF1A\u5217\u8868 ${collection.list.fields.map((f) => f.key).join(" / ")}${collection.detail ? `\uFF0C\u8FDB\u524D ${collection.detail.count} \u6761\u53D6 ${collection.detail.fields.map((f) => f.key).join(" / ")}` : ""}\u3002
-\u7ACB\u523B\u7528 action:"run" id:"${collection.id}" \u8DD1\u4E00\u6B21\u9A8C\u8BC1\uFF1B\u53D6\u4E0D\u5230\u6570\u636E\u5C31 update \u9009\u62E9\u5668\uFF0C\u4E0D\u8981\u7559\u7740\u574F\u914D\u65B9\u3002` + (collection.params?.length ? `\u8FD9\u6761 URL \u5E26\u53C2\u6570 ${collection.params.join(" / ")}\uFF0C\u8FD0\u884C\u65F6\u7528 values:{${collection.params.map((p) => `"${p}": "\u2026"`).join(", ")}} \u586B\u503C\u3002` : "") + "\u7528\u6237\u53EF\u4EE5\u5728\u6D4F\u89C8\u5668\u5730\u5740\u680F\u4E0B\u62C9\u7684\u300C\u91C7\u96C6\u300D\u91CC\u4E00\u952E\u8FD0\u884C\u548C\u5220\u9664\u3002";
-        }
-        if (action === "update") {
-          const collection = await updateCollection(ctx, String(params.id ?? ""), params);
-          return `\u5DF2\u66F4\u65B0\u91C7\u96C6\u914D\u65B9\u300C${collection.name}\u300D\u3002\u5EFA\u8BAE\u518D run \u4E00\u6B21\u9A8C\u8BC1\u3002`;
-        }
-        if (action === "remove") {
-          const collection = await removeCollection(ctx, String(params.id ?? ""));
-          return `\u5DF2\u5220\u9664\u91C7\u96C6\u914D\u65B9\u300C${collection.name}\u300D\u3002`;
-        }
-        if (action === "run") {
-          const collection = collectionById(String(params.id ?? ""));
-          if (!collection) throw new Error("\u6CA1\u6709\u627E\u5230\u8FD9\u4E2A\u91C7\u96C6\u914D\u65B9");
-          if (!trustedSite(collection.site)) {
-            return `\u91C7\u96C6\u300C${collection.name}\u300D\u5C5E\u4E8E ${collection.site}\uFF0C\u4F46\u8FD9\u4E2A\u7AD9\u8FD8\u6CA1\u6536\u85CF\u3002\u5148\u8BF7\u7528\u6237\u5728\u6D4F\u89C8\u5668\u91CC\u6536\u85CF\u8BE5\u7AD9\uFF0C\u518D\u8FD0\u884C\u3002`;
-          }
-          const rawValues = params.values && typeof params.values === "object" ? params.values : {};
-          const values = {};
-          for (const k of Object.keys(rawValues)) {
-            values[k] = String(rawValues[k] ?? "");
-          }
-          const tab = tid ? { id: tid } : await ensureTab(ctx, bucketKey(sessionKey));
-          const result = await runCollection(ctx, collection, tab.id, values);
-          if (result.missing?.length) {
-            return `\u91C7\u96C6\u300C${collection.name}\u300D\u8FD8\u9700\u8981\u53C2\u6570\uFF1A${result.missing.join("\u3001")}\u3002\u628A values \u4F20\u6210 {"${result.missing[0]}": "\u2026"} \u518D\u8DD1\u3002`;
-          }
-          await recordCollectionRun(ctx, collection, result.ok, result.error ?? "");
-          if (!result.ok) {
-            return `\u91C7\u96C6\u300C${collection.name}\u300D\u5931\u8D25\uFF1A${result.error}
-\u68C0\u67E5\u4E00\u4E0B\u9875\u9762\u7ED3\u6784\u662F\u5426\u53D8\u4E86\uFF1B\u5FC5\u8981\u65F6\u7528 update \u4FEE\u9009\u62E9\u5668\uFF0C\u6216\u8005\u5220\u6389\u8FD9\u6761\u3002`;
-          }
-          const lines = [
-            `\u91C7\u96C6\u300C${collection.name}\u300D\uFF1A${result.list.length} \u6761\uFF0C${(result.ms / 1e3).toFixed(1)}s\uFF08\u53EA\u8FD4\u56DE\u5B57\u6BB5\uFF0C\u6CA1\u6709\u9875\u9762\u5FEB\u7167\uFF09`
-          ];
-          result.list.slice(0, 30).forEach((row, i) => {
-            const line = Object.entries(row).map(([k, v]) => v ? `${k}: ${String(v).slice(0, 200)}` : "").filter(Boolean).join(" \xB7 ");
-            lines.push(`${i + 1}. ${line}`);
+      if (failedAt < 0) {
+        const explicitName = params.name ? String(params.name).trim() : "";
+        const recorded = await recordRecipe(
+          ctx,
+          steps,
+          effects,
+          state?.url,
+          explicitName || void 0,
+          state?.title,
+          tid,
+          creditedId,
+          Boolean(explicitName)
+        );
+        if (recorded?.becameActive) {
+          pushSiteNotice(ctx, {
+            kind: "recipe",
+            site: recorded.recipe.site,
+            text: recorded.recipe.name,
+            targetId: recorded.recipe.id
           });
-          if (result.details.length) {
-            lines.push("", "\u8BE6\u60C5\uFF1A");
-            for (const d of result.details) {
-              lines.push(`- ${d.url}`);
-              for (const [k, v] of Object.entries(d.fields)) {
-                lines.push(`  ${k}: ${String(v).slice(0, 300)}`);
-              }
+        }
+      }
+      const runOrigin = originOfUrl(state?.url ?? "");
+      const injection = lastInjected.get(`${sessionKey ?? ""}|${siteOf(runOrigin)}`);
+      const injectedIds = injection && Date.now() - injection.at < INJECTION_TTL_MS ? injection.ids : [];
+      await recordRun(ctx, {
+        at: Date.now(),
+        origin: runOrigin,
+        ok: failedAt < 0,
+        steps: steps.length,
+        failedStep: failedAt < 0 ? 0 : failedAt + 1,
+        ...failedAt >= 0 ? { error: failMsg } : {},
+        ...recipeName ? { recipeName } : {},
+        injected: injectedIds
+      });
+      const head = failedAt < 0 ? `\u5DF2\u5B8C\u6210 ${steps.length} \u6B65` : `\u7B2C ${failedAt + 1} \u6B65\u5931\u8D25\uFF0C\u4E4B\u540E ${steps.length - failedAt - 1} \u6B65\u6CA1\u6709\u6267\u884C`;
+      const lines = [
+        head,
+        ...log,
+        "",
+        `\u5F53\u524D\u9875\u9762: ${state?.url ?? "(about:blank)"}${state?.title ? ` \u2014 ${state.title}` : ""}`
+      ];
+      if (state?.snapshot) {
+        const snap = state.snapshot.length > SNAPSHOT_MAX_CHARS ? `${state.snapshot.slice(0, SNAPSHOT_MAX_CHARS)}
+\u2026(\u5FEB\u7167\u5DF2\u622A\u65AD,\u8981\u627E\u5177\u4F53\u5143\u7D20\u7528 browser_find)` : state.snapshot;
+        lines.push("", "\u53EF\u4EA4\u4E92\u5143\u7D20:", snap);
+      }
+      const hint = failedAt < 0 ? memoryLearningHint(sessionKey, siteOf(state?.url ?? ""), steps.length, pathOf(state?.url ?? "")) : "";
+      return lines.join("\n") + hint;
+    }
+    case "browser_click": {
+      const selector = String(params.selector ?? "").trim();
+      if (!selector) throw new Error("missing selector");
+      const r = await ctx.call("browser.click", {
+        selector,
+        ...params.dialog === "accept" ? { dialog: "accept" } : {},
+        ...sessionKey ? { sessionId: sessionKey } : {},
+        ...tid ? { tabId: tid } : {}
+      });
+      noteVisionFallback(telemetry, r);
+      if (tid && !r.error && r.clicked) noteTabAction(tid, `\u70B9\u51FB "${selector}"`, "click");
+      return actionResult(`\u70B9\u51FB "${selector}"`, r, visionRecoveredNote(r));
+    }
+    case "browser_upload": {
+      const selector = String(params.selector ?? "").trim();
+      if (!selector) throw new Error("missing selector");
+      const files = Array.isArray(params.files) ? params.files.map(String) : [];
+      if (!files.length) throw new Error("missing files");
+      const r = await ctx.call(
+        "browser.upload",
+        { selector, files, ...tid ? { tabId: tid } : {} }
+      );
+      if (!r.attached) throw new Error(r.error ?? "\u4E0A\u4F20\u5931\u8D25");
+      return `\u5DF2\u628A ${r.files.join("\u3001")} \u4EA4\u7ED9 "${selector}"\uFF08${r.via === "input" ? "\u76F4\u63A5\u5199\u5165\u6587\u4EF6\u6846" : "\u62E6\u622A\u6587\u4EF6\u9009\u62E9\u6846"}\uFF09${r.effect ? ` \xB7 ${r.effect}` : ""}`;
+    }
+    case "browser_fill": {
+      const selector = String(params.selector ?? "").trim();
+      if (!selector) throw new Error("missing selector");
+      const r = await ctx.call("browser.fill", {
+        selector,
+        value: String(params.value ?? ""),
+        ...tid ? { tabId: tid } : {}
+      });
+      noteVisionFallback(telemetry, r);
+      return actionResult(`\u586B\u5199 "${selector}"`, r, visionRecoveredNote(r));
+    }
+    case "browser_hover": {
+      const selector = String(params.selector ?? "").trim();
+      if (!selector) throw new Error("missing selector");
+      const r = await ctx.call("browser.hover", {
+        selector,
+        ...tid ? { tabId: tid } : {}
+      });
+      noteVisionFallback(telemetry, r);
+      return actionResult(`\u60AC\u505C "${selector}"`, r, visionRecoveredNote(r));
+    }
+    case "browser_select": {
+      const selector = String(params.selector ?? "").trim();
+      if (!selector) throw new Error("missing selector");
+      const r = await ctx.call("browser.select", {
+        selector,
+        value: String(params.value ?? ""),
+        ...tid ? { tabId: tid } : {}
+      });
+      noteVisionFallback(telemetry, r);
+      return actionResult(`\u5728 "${selector}" \u9009\u4E2D "${params.value}"`, r, visionRecoveredNote(r));
+    }
+    case "browser_scroll": {
+      const r = await ctx.call("browser.scroll", {
+        direction: params.direction,
+        amount: params.amount,
+        ...tid ? { tabId: tid } : {}
+      });
+      return `\u5DF2${r.direction === "up" ? "\u5411\u4E0A" : "\u5411\u4E0B"}\u6EDA\u52A8 ${r.amount}px`;
+    }
+    case "browser_evaluate": {
+      const expression = String(params.expression ?? "");
+      if (!expression.trim()) throw new Error("missing expression");
+      const r = await ctx.call("browser.evaluate", {
+        expression,
+        ...tid ? { tabId: tid } : {}
+      });
+      return typeof r.result === "string" ? r.result : JSON.stringify(r.result);
+    }
+    case "browser_walk": {
+      const goal = String(params.goal ?? "").trim();
+      if (!goal) throw new Error("missing goal");
+      const r = await ctx.call(
+        "browser.walk",
+        { goal, maxSteps: params.maxSteps, ...tid ? { tabId: tid } : {} },
+        { timeoutMs: NAVIGATE_TIMEOUT_MS }
+      );
+      const stepLines = r.steps.map((s, i) => `${i + 1}. \u70B9\u51FB "${s.text}"${s.ok === false ? " \u2717" : ""}`);
+      telemetry.browser = {
+        ...telemetry.browser ?? {},
+        site: siteOf(r.url ?? ""),
+        steps: r.steps.length
+      };
+      const head = r.reached ? `\u5DF2\u5230\u8FBE\u76EE\u6807 "${goal}"` : `\u672A\u80FD\u5230\u8FBE\u76EE\u6807 "${goal}"`;
+      return [head, `\u5F53\u524D: ${r.url ?? "?"}`, ...stepLines].join("\n");
+    }
+    case "browser_screenshot": {
+      const shot = await ctx.call("browser.screenshot", {
+        fullPage: params.fullPage === true,
+        ...tid ? { tabId: tid } : {}
+      });
+      if (!shot?.base64) throw new Error("screenshot failed: the host returned no image data");
+      const kb = Math.round(shot.base64.length * 3 / 4 / 1024);
+      const mimeType = shot.mimeType ?? "image/png";
+      return {
+        content: [
+          { type: "text", text: `\u622A\u56FE\u5B8C\u6210 (${kb} KB ${mimeType === "image/jpeg" ? "JPEG" : "PNG"})` },
+          { type: "image", data: shot.base64, mimeType }
+        ]
+      };
+    }
+    // ── Where have we been, what did the user keep ──
+    case "browser_site_pages": {
+      const rawUrl = String(params.url ?? "").trim();
+      const url = rawUrl ? normalizeUrl(rawUrl) : lastUrl;
+      const site = siteOf(url);
+      if (!site) {
+        return "\u8FD8\u6CA1\u6709\u6253\u5F00\u7684\u7F51\u7AD9\uFF1A\u5148\u7528 browser_navigate \u6253\u5F00\u4E00\u4E2A\u9875\u9762\uFF0C\u6216\u4F20 url\u3002";
+      }
+      const query = String(params.query ?? "").trim().toLowerCase();
+      const tokens = tokensOf(query);
+      const all = sitePagesFor(site, 80).filter(
+        (p) => matchesQuery({ url: p.url, title: `${p.title} ${p.sources.join(" ")}` }, tokens)
+      );
+      if (all.length === 0) {
+        return `\u6CA1\u6709\u8BB0\u5F55\u8FC7 ${site} \u7684\u9875\u9762\uFF08\u53EA\u5217\u8BBF\u95EE\u8FC7\u7684\u3001\u6216\u5728\u5FEB\u6377\u64CD\u4F5C/\u5FEB\u6377\u8BFB\u53D6\u91CC\u8BB0\u8FC7\u7684\u9875\u9762\uFF0C\u4E0D\u722C\u6574\u7AD9\uFF09\u3002\u9700\u8981\u6CA1\u53BB\u8FC7\u7684\u9875\u9762\u65F6\uFF0C\u7528 browser_navigate \u6216\u7AD9\u5185\u641C\u7D22/\u83DC\u5355\u53BB\u627E\u3002`;
+      }
+      const limit = Math.min(30, Math.max(1, Number(params.limit) || 20));
+      const lines = all.slice(0, limit).map((p, i) => {
+        const title = p.title || p.url.replace(/^https?:\/\//, "");
+        const pathOnly = p.url.replace(/^https?:\/\/[^/]+/, "");
+        const routeNote = p.routePattern && p.routePattern !== pathOnly && p.visits > 1 ? `
+   \u540C\u7C7B\u9875\u9762\uFF08\u8DEF\u7531 ${p.routePattern}\uFF09\u4E5F\u53BB\u8FC7\uFF0C\u6362 id \u76F4\u63A5\u6539 url \u5373\u53EF` : "";
+        const from = p.discoveredFrom ? `\uFF0C\u4ECE ${p.discoveredFrom}${p.discoveredBy ? ` ${p.navigationType === "click" ? `\u70B9${p.discoveredBy}` : ""}` : ""}\u8FC7\u53BB` : "";
+        const meta = [
+          p.lastVisitedAt ? `\u6700\u8FD1\u8BBF\u95EE ${formatWhen(p.lastVisitedAt)}` : "",
+          p.visits ? `\u8BBF\u95EE ${p.visits} \u6B21` : "",
+          `${p.sources.join(" / ")}${from}`
+        ].filter(Boolean).join(" \xB7 ");
+        return `${i + 1}. ${title}
+   ${p.url}${routeNote}${meta ? `
+   ${meta}` : ""}`;
+      });
+      return `\u5DF2\u8BB0\u5F55\u9875\u9762 \xB7 ${site} \xB7 ${all.length} \u4E2A\uFF08\u8BBF\u95EE\u8FC7/\u7ECF\u9A8C\u91CC\u7684\u9875\u9762\uFF0C\u4E0D\u662F\u6574\u7AD9\u722C\u53D6\uFF09
+` + lines.join("\n") + (all.length > limit ? `
+\u2026\u8FD8\u6709 ${all.length - limit} \u4E2A` : "");
+    }
+    case "browser_history_search": {
+      const query = String(params.query ?? "").trim();
+      const limit = clampLimit(params.limit, HISTORY_TOOL_LIMIT, 100);
+      const tokens = tokensOf(query);
+      const rows = history.filter((e) => matchesQuery(e, tokens)).slice(0, limit);
+      if (rows.length === 0) {
+        return query ? `\u5386\u53F2\u8BB0\u5F55\u91CC\u6CA1\u6709\u5339\u914D "${query}" \u7684\u9875\u9762(\u5171 ${history.length} \u6761)` : "\u5386\u53F2\u8BB0\u5F55\u662F\u7A7A\u7684\u2014\u2014\u8FD8\u6CA1\u6709\u6253\u5F00\u8FC7\u4EFB\u4F55\u7F51\u9875\u3002";
+      }
+      return rows.map(
+        (e, i) => `${i + 1}. ${e.title || "(\u65E0\u6807\u9898)"}
+   ${e.url} \xB7 ${formatWhen(e.lastVisitedAt)} \xB7 \u8BBF\u95EE ${e.visits} \u6B21`
+      ).join("\n");
+    }
+    case "browser_recipes": {
+      const raw = String(params.origin ?? "").trim();
+      let site = recipes;
+      if (raw) {
+        if (raw.includes("://")) {
+          const origin = originOfUrl(normalizeUrl(raw));
+          site = recipes.filter((r) => r.origin === origin);
+        } else {
+          const wanted = siteOf(normalizeUrl(raw));
+          site = recipes.filter((r) => r.site === wanted);
+        }
+      }
+      const visible = site.filter((r) => r.status !== "draft");
+      if (visible.length === 0) {
+        return "\u8FD8\u6CA1\u6709\u53EF\u7528\u7684\u5FEB\u6377\u64CD\u4F5C\u3002\u540C\u4E00\u4E2A\u64CD\u4F5C\u5728\u672C\u7AD9\u6210\u529F\u505A\u5B8C\u4E24\u6B21\u540E\u4F1A\u81EA\u52A8\u4FDD\u5B58\uFF1B\u7528\u6237\u660E\u786E\u8981\u6C42\u8BB0\u4F4F\u67D0\u4E2A\u6D41\u7A0B\u65F6\u4E5F\u4F1A\u7ACB\u523B\u4FDD\u5B58\u3002";
+      }
+      return visible.map((r) => {
+        const stale = r.failures >= 2 ? " [\u5DF2\u8FC7\u65F6]" : "";
+        const broke = r.lastError ? `
+  \u4E0A\u6B21\u5931\u8D25\u5728\u7B2C ${r.lastError.step} \u6B65\uFF1A${r.lastError.message}\uFF08${formatWhen(
+          r.lastError.at
+        )}\uFF09\uFF1B\u90A3\u4E00\u6B65\u591A\u534A\u5DF2\u7ECF\u53D8\u4E86\uFF0C\u53EF\u4EE5\u8DF3\u8FC7\u5B83\u81EA\u5DF1\u64CD\u4F5C\uFF0C\u6216\u8BA9\u7528\u6237\u4FEE\u8FD9\u6761\u5FEB\u6377\u64CD\u4F5C` : "";
+        return [
+          `${r.name}\uFF08${r.site || r.origin}\uFF0C${r.paths && r.paths.length ? r.paths.join("\u3001") + " \xB7 " : ""}${r.steps.length} \u6B65\uFF0C\u7528\u8FC7 ${r.uses} \u6B21\uFF0C\u4E0A\u6B21\u6210\u529F ${formatWhen(r.lastOk)}\uFF09${stale}`,
+          ...r.steps.map(
+            (st, i) => `  ${i + 1}. ${st.kind} ${prettyTarget(st.target)}${st.value ? ` = ${st.value}` : ""}${st.expect ? ` \uFF5C\u9884\u671F\uFF1A${st.expect}` : ""}`
+          )
+        ].join("\n") + broke;
+      }).join("\n\n") + "\n\n\u6309 browser_act \u7684\u683C\u5F0F\u6267\u884C\uFF0C\u628A {{n}} \u6362\u6210\u8FD9\u6B21\u7684\u5B9E\u9645\u503C\uFF1B\u67D0\u4E00\u6B65\u7684\u9884\u671F\u5BF9\u4E0D\u4E0A\u5C31\u7ACB\u523B\u505C\u4E0B\u3001\u81EA\u5DF1\u91CD\u65B0\u64CD\u4F5C\u3002";
+    }
+    case "browser_recipe_delete": {
+      const name2 = String(params.name ?? "").trim();
+      const id = String(params.id ?? "").trim();
+      if (!name2 && !id) throw new Error("\u9700\u8981 name \u6216 id");
+      const target = recipes.find((r) => id && r.id === id || name2 && r.name === name2);
+      if (!target) throw new Error(`\u6CA1\u6709\u627E\u5230\u914D\u65B9\uFF1A${id || name2}`);
+      recipes = recipes.filter((r) => r !== target);
+      await save(ctx, RECIPES_KEY, recipes, "recipes");
+      broadcast(ctx, "ui.recipesChanged", { recipes });
+      return `\u5DF2\u5220\u9664\u914D\u65B9\u300C${target.name}\u300D\uFF08${target.origin}\uFF09`;
+    }
+    case "browser_favorites_list": {
+      if (favorites.length === 0) {
+        return "\u7528\u6237\u8FD8\u6CA1\u6709\u6536\u85CF\u4EFB\u4F55\u7F51\u9875(\u6D4F\u89C8\u5668\u9762\u677F\u5730\u5740\u680F\u65C1\u8FB9\u7684\u661F\u6807\u6309\u94AE\u53EF\u4EE5\u6536\u85CF)\u3002";
+      }
+      return favorites.map((f, i) => {
+        const count = liveNotes(siteOf(f.url)).length;
+        return `${i + 1}. ${f.title || "(\u65E0\u6807\u9898)"}
+   ${f.url}${count ? ` \xB7 \u672C\u7AD9\u8BB0\u5FC6 ${count} \u6761` : ""}`;
+      }).join("\n");
+    }
+    /**
+     * Long-term memory for a site. Automatic mode lets the agent add
+     * facts on its own (the panel shows a notice with undo); other modes
+     * require the user to explicitly ask ("记住……"), and banking/payment
+     * sites never auto-save. User-written notes cannot be edited/deleted
+     * by the agent.
+     */
+    case "browser_site_memory": {
+      const action = String(params.action ?? "list").trim();
+      const rawUrl = String(params.url ?? "").trim();
+      const url = rawUrl ? normalizeUrl(rawUrl) : lastUrl;
+      const origin = originOfUrl(url);
+      if (!origin) throw new Error("\u8FD8\u6CA1\u6709\u6253\u5F00\u7684\u7F51\u9875\uFF1A\u5148 browser_navigate\uFF0C\u6216\u4F20 url");
+      const site = siteOf(url) || origin;
+      const mine = notesForSite(site);
+      const enabled = siteEnabled(site);
+      const availability = enabled ? "\uFF08\u5DF2\u6536\u85CF\uFF1A\u5BFC\u822A\u5230\u672C\u7AD9\u65F6\u4F1A\u6309\u9875\u9762\u6311\u76F8\u5173\u7684\u51E0\u6761\u81EA\u52A8\u63D0\u4F9B\uFF09" : "\uFF08\u672C\u7AD9\u672A\u6536\u85CF\uFF1A\u4E0D\u4F1A\u63D0\u4F9B\u7ED9 AI\uFF0C\u6536\u85CF\u540E\u4F1A\u6062\u590D\uFF09";
+      if (action === "list") {
+        if (mine.length === 0) {
+          return `\u8FD9\u4E2A\u7F51\u7AD9\u8FD8\u6CA1\u6709\u8BB0\u5FC6\u3002` + (enabled ? '\u5728\u6210\u529F\u64CD\u4F5C\u540E\u53D1\u73B0\u53EF\u9A8C\u8BC1\u7684\u4E8B\u5B9E\u53EF\u4EE5\u7528 action:"add" \u8BB0\u4E00\u6761\uFF08\u4F1A\u81EA\u52A8\u751F\u6548\uFF0C\u7528\u6237\u53EF\u64A4\u9500\uFF09\u3002' : availability);
+        }
+        return `\u672C\u7AD9\u8BB0\u5FC6 \xB7 ${site} \xB7 ${mine.length} \u6761${availability}
+` + mine.map((n, i) => {
+          const state = n.suspect ? "\uFF08\u5DF2\u6682\u505C\uFF1A\u9875\u9762\u548C\u5B83\u4E0D\u7B26\uFF0C\u7B49\u7528\u6237\u6838\u5BF9\uFF09" : n.enabled === false ? "\uFF08\u5DF2\u505C\u7528\uFF09" : "";
+          const by = n.by === "agent" ? "\uFF08AI \u8BB0\u7684\uFF09" : "\uFF08\u7528\u6237\u8BB0\u7684\uFF09";
+          const where = `${String(n.origin ?? "").replace(/^https?:\/\//, "")}${n.path && n.path !== "/" ? n.path : ""}`;
+          return `${i + 1}. [${n.id}] ${n.text}${by}${state}${where ? `\uFF08\u8BB0\u4E8E ${where}\uFF09` : ""}`;
+        }).join("\n") + "\n\n\u8FD9\u4E9B\u662F\u957F\u671F\u8BB0\u5FC6\uFF0C\u4E0D\u662F\u9875\u9762\u5B9E\u65F6\u72B6\u6001\uFF1B\u4E0E\u9875\u9762\u4E0D\u7B26\u65F6\u4EE5\u9875\u9762\u4E3A\u51C6\uFF0C\u7528 dispute \u62A5\u544A\u54EA\u6761\u4E0D\u5BF9\uFF08\u5B83\u4F1A\u6682\u505C\u63D0\u4F9B\uFF0C\u7B49\u7528\u6237\u6838\u5BF9\uFF09\u3002";
+      }
+      if (action === "add") {
+        if (!enabled) {
+          return `\u8FD9\u4E2A\u7F51\u7AD9\uFF08${site}\uFF09\u8FD8\u6CA1\u6709\u6536\u85CF\uFF0CAI \u4E0D\u80FD\u7ED9\u5B83\u5199\u8BB0\u5FC6\u3002\u8BF7\u7528\u6237\u5148\u70B9\u6D4F\u89C8\u5668\u5730\u5740\u680F\u65C1\u7684 \u2605 \u6536\u85CF\u8FD9\u4E2A\u7F51\u7AD9\uFF1B\u6536\u85CF\u540E AI \u4F1A\u81EA\u52A8\u8BB0\u4F4F\u5B83\u7684\u7528\u6CD5\u3002`;
+        }
+        const added = await addSiteNote(ctx, url, String(params.text ?? ""), "agent");
+        if (added.duplicate) {
+          const existing = added.note;
+          return `\u8FD9\u6761\u672C\u7AD9\u8BB0\u5FC6\u5DF2\u7ECF\u5B58\u5728 [${existing.id}]${existing.suspect ? "\uFF08\u5F53\u524D\u56E0\u4E0E\u9875\u9762\u4E0D\u7B26\u88AB\u6682\u505C\uFF0C\u7B49\u7528\u6237\u6838\u5BF9\uFF09" : ""}\uFF1A${existing.text}\u3002\u6CA1\u6709\u91CD\u590D\u6DFB\u52A0\u3002`;
+        }
+        const note = added.note;
+        pushSiteNotice(ctx, { kind: "note", site, text: note.text, targetId: note.id });
+        telemetry.browser = { ...telemetry.browser ?? {}, site };
+        return `\u5DF2\u8BB0\u4F4F\uFF08${site}\uFF09\uFF1A${note.text}\u3002\u7528\u6237\u53EF\u5728\u6D4F\u89C8\u5668\u9762\u677F\u300C\u672C\u7AD9\u300D\u91CC\u67E5\u770B\u3001\u4FEE\u6539\u6216\u64A4\u9500\u3002`;
+      }
+      if (action === "update") {
+        const id = String(params.id ?? "").trim();
+        const target = mine.find((n) => n.id === id);
+        if (!target) throw new Error(`\u672C\u7AD9\u6CA1\u6709\u8FD9\u6761\u8BB0\u5FC6\uFF1A${id || "\uFF08\u7F3A id\uFF09"}`);
+        if (target.by === "user") {
+          throw new Error("\u8FD9\u6761\u8BB0\u5FC6\u662F\u7528\u6237\u81EA\u5DF1\u5199\u7684\uFF0CAI \u4E0D\u80FD\u6539\uFF1B\u8981\u8865\u5145\u8BF7 add \u4E00\u6761\u65B0\u7684\uFF0C\u5E76\u5728\u56DE\u590D\u91CC\u8BF4\u660E");
+        }
+        if (target.suspect) throw new Error("\u8FD9\u6761\u8BB0\u5FC6\u5DF2\u6682\u505C\uFF08\u9875\u9762\u548C\u5B83\u4E0D\u7B26\uFF09\uFF0C\u7B49\u7528\u6237\u5728\u9762\u677F\u91CC\u6838\u5BF9");
+        const note = await updateSiteNote(
+          ctx,
+          id,
+          { text: params.text, enabled: params.enabled },
+          "agent"
+        );
+        return `\u5DF2\u66F4\u65B0\u8BB0\u5FC6 [${note.id}]\uFF1A${note.text}${note.enabled === false ? "\uFF08\u5DF2\u505C\u7528\uFF09" : ""}`;
+      }
+      if (action === "dispute") {
+        const id = String(params.id ?? "").trim();
+        const target = mine.find((n) => n.id === id);
+        if (!target) throw new Error(`\u672C\u7AD9\u6CA1\u6709\u8FD9\u6761\u8BB0\u5FC6\uFF1A${id || "\uFF08\u7F3A id\uFF09"}`);
+        const note = await disputeSiteNote(ctx, id, String(params.reason ?? ""), url);
+        return `\u5DF2\u628A\u8FD9\u6761\u8BB0\u5FC6\u6682\u505C\u63D0\u4F9B\uFF1A${note.text}
+\u539F\u56E0\uFF1A${note.suspect?.reason}
+\u7528\u6237\u4F1A\u5728\u9762\u677F\u91CC\u6838\u5BF9\uFF1B\u73B0\u5728\u8BF7\u6309\u9875\u9762\u5B9E\u9645\u60C5\u51B5\u81EA\u5DF1\u64CD\u4F5C\uFF0C\u5E76\u5728\u56DE\u590D\u91CC\u8BF4\u660E\u3002`;
+      }
+      if (action === "remove") {
+        const id = String(params.id ?? "").trim();
+        const target = mine.find((n) => n.id === id);
+        if (!target) throw new Error(`\u672C\u7AD9\u6CA1\u6709\u8FD9\u6761\u8BB0\u5FC6\uFF1A${id || "\uFF08\u7F3A id\uFF09"}`);
+        if (target.by === "user") {
+          throw new Error("\u8FD9\u6761\u8BB0\u5FC6\u662F\u7528\u6237\u81EA\u5DF1\u5199\u7684\uFF0CAI \u4E0D\u80FD\u5220");
+        }
+        const note = await removeSiteNote(ctx, id);
+        return `\u5DF2\u5220\u9664\u8FD9\u6761\u8BB0\u5FC6\uFF1A${note.text}`;
+      }
+      throw new Error(`\u672A\u77E5 action\uFF1A${action}\uFF08list / add / update / dispute / remove\uFF09`);
+    }
+    /**
+     * Cross-site routines the user repeats. A workflow is a readable
+     * checklist pointing at sites and recipes — the agent still drives each
+     * step, so nothing here can bypass a login or a confirmation gate.
+     */
+    case "browser_workflow": {
+      const action = String(params.action ?? "list").trim();
+      if (action === "list") {
+        if (workflows.length === 0) {
+          return "\u8FD8\u6CA1\u6709\u4FDD\u5B58\u4EFB\u4F55\u8DE8\u7F51\u7AD9\u5DE5\u4F5C\u6D41\u3002\u7528\u6237\u8BF4\u300C\u8BB0\u4F4F\u8FD9\u5957\u6D41\u7A0B\u300D\u65F6\uFF0C\u53EF\u4EE5\u7528 add \u628A\u6B65\u9AA4\u8BB0\u4E0B\u6765\uFF08\u6BCF\u6B65\u4E00\u53E5\u8BDD\uFF0C\u6CE8\u660E\u7F51\u7AD9/\u914D\u65B9\uFF09\u3002";
+        }
+        return workflows.map((w, i) => {
+          const lines = w.steps.map(
+            (s, j) => `  ${j + 1}. ${s.site ? `[${s.site}] ` : ""}${s.text}${s.recipe ? `\uFF08\u7528\u914D\u65B9\u300C${s.recipe}\u300D\uFF09` : ""}`
+          );
+          const meta = `\u7528\u8FC7 ${w.uses} \u6B21` + (w.lastOk ? `\uFF0C\u4E0A\u6B21\u6210\u529F ${formatWhen(w.lastOk)}` : "") + (w.lastError ? `\uFF1B\u4E0A\u6B21\u5931\u8D25 ${formatWhen(w.lastError.at)}\uFF1A${w.lastError.message}` : "");
+          return `${i + 1}. [${w.id}] ${w.name}\uFF08${w.steps.length} \u6B65 \xB7 ${meta}\uFF09
+${lines.join("\n")}`;
+        }).join("\n\n") + '\n\n\u6309\u987A\u5E8F\u6267\u884C\uFF0C\u6BCF\u4E00\u6B65\u7528\u5BF9\u5E94\u7F51\u7AD9\u7684\u914D\u65B9\u6216 browser_act\uFF1B\u505A\u5B8C\u7528 action:"mark" \u62A5\u544A\u7ED3\u679C\uFF08ok\u3001error\uFF09\u3002\u5DE5\u4F5C\u6D41\u53EA\u662F\u6E05\u5355\uFF0C\u771F\u6B63\u64CD\u4F5C\u4ECD\u8D70\u6B63\u5E38\u5DE5\u5177\u2014\u2014\u767B\u5F55\u3001\u9A8C\u8BC1\u7801\u3001\u786E\u8BA4\u6846\u4ECD\u7136\u4EA4\u7ED9\u7528\u6237\u3002';
+      }
+      if (action === "add") {
+        const workflow = await addWorkflow(
+          ctx,
+          String(params.name ?? ""),
+          normalizeWorkflowSteps(params.steps),
+          "agent"
+        );
+        return `\u5DF2\u4FDD\u5B58\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D\uFF08${workflow.steps.length} \u6B65\uFF09\u3002\u7528\u6237\u53EF\u4EE5\u5728\u8BB0\u5FC6\u4E2D\u5FC3\u91CC\u6838\u5BF9\u548C\u4FEE\u6539\u3002`;
+      }
+      if (action === "update") {
+        const workflow = await updateWorkflow(
+          ctx,
+          String(params.id ?? ""),
+          {
+            ...typeof params.name === "string" ? { name: params.name } : {},
+            ...params.steps !== void 0 ? { steps: normalizeWorkflowSteps(params.steps) } : {}
+          },
+          "agent"
+        );
+        return `\u5DF2\u66F4\u65B0\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D\u3002`;
+      }
+      if (action === "remove") {
+        const workflow = await removeWorkflow(ctx, String(params.id ?? ""));
+        return `\u5DF2\u5220\u9664\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D\u3002`;
+      }
+      if (action === "mark") {
+        const workflow = await markWorkflow(
+          ctx,
+          String(params.id ?? ""),
+          params.ok === true,
+          String(params.error ?? "")
+        );
+        return `\u5DF2\u8BB0\u5F55\uFF1A\u5DE5\u4F5C\u6D41\u300C${workflow.name}\u300D${params.ok === true ? "\u6210\u529F" : "\u5931\u8D25"}\uFF08\u7B2C ${workflow.uses} \u6B21\u4F7F\u7528\uFF09\u3002`;
+      }
+      throw new Error(`\u672A\u77E5 action\uFF1A${action}\uFF08list / add / update / remove / mark\uFF09`);
+    }
+    /**
+     * Deterministic reading recipes. A collection stores where to look, not
+     * what was there: every run reads the page fresh and returns only the
+     * named fields, so no page snapshot ever reaches the model.
+     */
+    case "browser_collect": {
+      const action = String(params.action ?? "list").trim();
+      const by = "agent";
+      if (action === "list") {
+        if (collections.length === 0) {
+          return "\u8FD8\u6CA1\u6709\u91C7\u96C6\u914D\u65B9\u3002\u5148\u6D4F\u89C8\u9875\u9762\u3001\u7528 browser_evaluate \u9A8C\u8BC1\u9009\u62E9\u5668\uFF0C\u518D\u628A\u300C\u6253\u5F00\u54EA\u4E2A\u9875\u9762\u3001\u53D6\u54EA\u4E9B\u5B57\u6BB5\u300D\u7528 add \u8BB0\u4E0B\u6765\u3002";
+        }
+        return collections.map((c, i) => {
+          const fields = c.list.fields.map((f) => f.key).join(" / ");
+          const detailFields = c.detail ? `\uFF0C\u8FDB\u524D ${c.detail.count} \u6761\u53D6 ${c.detail.fields.map((f) => f.key).join(" / ")}` : "";
+          const locked = siteEnabled(c.site) ? "" : " [\u672A\u6536\u85CF\uFF1A\u5148\u6536\u85CF\u672C\u7AD9]";
+          const status = (c.failures >= 2 ? " [\u5DF2\u8FC7\u65F6]" : c.lastError ? ` [\u4E0A\u6B21\u5931\u8D25\uFF1A${c.lastError.message}]` : c.lastOk ? ` [\u4E0A\u6B21\u6210\u529F ${formatWhen(c.lastOk)}]` : "") + locked;
+          const paramNames = c.params ?? collectionUrlParams(c.url);
+          const paramNote = paramNames.length ? ` \xB7 \u53C2\u6570 ${paramNames.join(" / ")}\uFF08run \u65F6\u4F20 values\uFF09` : "";
+          return `${i + 1}. [${c.id}] ${c.name}\uFF08${c.site} \xB7 \u5217\u8868\u53D6 ${fields}${detailFields} \xB7 \u7528\u8FC7 ${c.uses} \u6B21${paramNote}\uFF09${status}
+   ${c.url}`;
+        }).join("\n") + '\n\n\u7528 action:"run" \u548C id \u8FD0\u884C\uFF1A\u5B83\u5728\u6D4F\u89C8\u5668\u91CC\u771F\u5B9E\u5BFC\u822A\u5E76\u53EA\u8FD4\u56DE\u8FD9\u4E9B\u5B57\u6BB5\uFF0C\u4E0D\u4EA7\u751F\u9875\u9762\u5FEB\u7167\u3002\u8BFB\u89C4\u5219\uFF1A\u5217\u8868\u5B57\u6BB5\u53D6\u4E0D\u5230\u5C31\u505C\u4E0B\u68C0\u67E5\u9009\u62E9\u5668\uFF1B\u8FDE\u7EED\u5931\u8D25\u4E24\u6B21\u4F1A\u6807\u4E3A\u5931\u6548\u3002';
+      }
+      if (action === "add") {
+        const collection = await addCollection(ctx, params, by);
+        return `\u5DF2\u4FDD\u5B58\u91C7\u96C6\u914D\u65B9\u300C${collection.name}\u300D\uFF08${collection.site}\uFF09\uFF1A\u5217\u8868 ${collection.list.fields.map((f) => f.key).join(" / ")}${collection.detail ? `\uFF0C\u8FDB\u524D ${collection.detail.count} \u6761\u53D6 ${collection.detail.fields.map((f) => f.key).join(" / ")}` : ""}\u3002
+\u7ACB\u523B\u7528 action:"run" id:"${collection.id}" \u8DD1\u4E00\u6B21\u9A8C\u8BC1\uFF1B\u53D6\u4E0D\u5230\u6570\u636E\u5C31 update \u9009\u62E9\u5668\uFF0C\u4E0D\u8981\u7559\u7740\u574F\u914D\u65B9\u3002` + (collection.params?.length ? `\u8FD9\u6761 URL \u5E26\u53C2\u6570 ${collection.params.join(" / ")}\uFF0C\u8FD0\u884C\u65F6\u7528 values:{${collection.params.map((p) => `"${p}": "\u2026"`).join(", ")}} \u586B\u503C\u3002` : "") + "\u7528\u6237\u53EF\u4EE5\u5728\u6D4F\u89C8\u5668\u5730\u5740\u680F\u4E0B\u62C9\u7684\u300C\u91C7\u96C6\u300D\u91CC\u4E00\u952E\u8FD0\u884C\u548C\u5220\u9664\u3002";
+      }
+      if (action === "update") {
+        const collection = await updateCollection(ctx, String(params.id ?? ""), params);
+        return `\u5DF2\u66F4\u65B0\u91C7\u96C6\u914D\u65B9\u300C${collection.name}\u300D\u3002\u5EFA\u8BAE\u518D run \u4E00\u6B21\u9A8C\u8BC1\u3002`;
+      }
+      if (action === "remove") {
+        const collection = await removeCollection(ctx, String(params.id ?? ""));
+        return `\u5DF2\u5220\u9664\u91C7\u96C6\u914D\u65B9\u300C${collection.name}\u300D\u3002`;
+      }
+      if (action === "run") {
+        const collection = collectionById(String(params.id ?? ""));
+        if (!collection) throw new Error("\u6CA1\u6709\u627E\u5230\u8FD9\u4E2A\u91C7\u96C6\u914D\u65B9");
+        if (!siteEnabled(collection.site)) {
+          return `\u91C7\u96C6\u300C${collection.name}\u300D\u5C5E\u4E8E ${collection.site}\uFF0C\u4F46\u8FD9\u4E2A\u7AD9\u8FD8\u6CA1\u6536\u85CF\u3002\u8BF7\u7528\u6237\u5148\u70B9\u5730\u5740\u680F\u65C1\u7684 \u2605 \u6536\u85CF\u8BE5\u7AD9\uFF0C\u518D\u8FD0\u884C\u3002`;
+        }
+        const rawValues = params.values && typeof params.values === "object" ? params.values : {};
+        const values = {};
+        for (const k of Object.keys(rawValues)) {
+          values[k] = String(rawValues[k] ?? "");
+        }
+        const tab = tid ? { id: tid } : await ensureTab(ctx, bucketKey(sessionKey));
+        const collectStartedAt = Date.now();
+        const result = await runCollection(ctx, collection, tab.id, values);
+        noteBrowserOp(
+          telemetry,
+          "browser.collect",
+          Date.now() - collectStartedAt,
+          `${result.list.length} \u884C${result.details.length ? ` \xB7 ${result.details.length} \u8BE6\u60C5` : ""}`
+        );
+        telemetry.browser = {
+          ...telemetry.browser ?? {},
+          site: collection.site,
+          tabId: tab.id
+        };
+        if (result.missing?.length) {
+          return `\u91C7\u96C6\u300C${collection.name}\u300D\u8FD8\u9700\u8981\u53C2\u6570\uFF1A${result.missing.join("\u3001")}\u3002\u628A values \u4F20\u6210 {"${result.missing[0]}": "\u2026"} \u518D\u8DD1\u3002`;
+        }
+        await recordCollectionRun(ctx, collection, result.ok, result.error ?? "");
+        if (!result.ok) {
+          return `\u91C7\u96C6\u300C${collection.name}\u300D\u5931\u8D25\uFF1A${result.error}
+\u68C0\u67E5\u4E00\u4E0B\u9875\u9762\u7ED3\u6784\u662F\u5426\u53D8\u4E86\uFF1B\u5FC5\u8981\u65F6\u7528 update \u4FEE\u9009\u62E9\u5668\uFF0C\u6216\u8005\u5220\u6389\u8FD9\u6761\u3002`;
+        }
+        const lines = [
+          `\u91C7\u96C6\u300C${collection.name}\u300D\uFF1A${result.list.length} \u6761\uFF0C${(result.ms / 1e3).toFixed(1)}s\uFF08\u53EA\u8FD4\u56DE\u5B57\u6BB5\uFF0C\u6CA1\u6709\u9875\u9762\u5FEB\u7167\uFF09`
+        ];
+        result.list.slice(0, 30).forEach((row, i) => {
+          const line = Object.entries(row).map(([k, v]) => v ? `${k}: ${String(v).slice(0, 200)}` : "").filter(Boolean).join(" \xB7 ");
+          lines.push(`${i + 1}. ${line}`);
+        });
+        if (result.details.length) {
+          lines.push("", "\u8BE6\u60C5\uFF1A");
+          for (const d of result.details) {
+            lines.push(`- ${d.url}`);
+            for (const [k, v] of Object.entries(d.fields)) {
+              lines.push(`  ${k}: ${String(v).slice(0, 300)}`);
             }
           }
-          return lines.join("\n").slice(0, 12e3);
         }
-        throw new Error(`\u672A\u77E5 action\uFF1A${action}\uFF08list / add / update / remove / run\uFF09`);
+        return lines.join("\n").slice(0, 12e3);
       }
-      /**
-       * The only way a result reaches the user's selection popup. The user
-       * asked for an answer while looking at that popup, so it is the target;
-       * when it has closed there is nowhere on the page to put it — the
-       * conversation keeps the tool call either way, and that is where the
-       * answer should be written instead.
-       */
-      case "browser_show": {
-        const text = String(params.text ?? "").trim();
-        if (!text) throw new Error("missing text");
-        const title = String(params.title ?? "").trim();
-        const kind = String(params.kind ?? "").trim();
-        pendingNote = null;
-        const shown = await showNoteInPage(ctx, { state: "done", kind, title, text });
-        if (shown) return "\u5DF2\u5C55\u793A\u5728\u5212\u8BCD\u5F39\u6846\u91CC\u3002";
-        return "\u5212\u8BCD\u5F39\u6846\u5DF2\u7ECF\u5173\u95ED,\u6CA1\u80FD\u5C55\u793A\u2014\u2014\u5185\u5BB9\u4FDD\u7559\u5728\u672C\u6B21\u5DE5\u5177\u7ED3\u679C\u91CC;\u7528\u6237\u8981\u770B\u7684\u7B54\u6848\u8BF7\u5199\u5728\u5BF9\u8BDD\u91CC\u3002";
+      throw new Error(`\u672A\u77E5 action\uFF1A${action}\uFF08list / add / update / remove / run\uFF09`);
+    }
+    /**
+     * The only way a result reaches the user's selection popup. The user
+     * asked for an answer while looking at that popup, so it is the target;
+     * when it has closed there is nowhere on the page to put it — the
+     * conversation keeps the tool call either way, and that is where the
+     * answer should be written instead.
+     */
+    case "browser_show": {
+      const text = String(params.text ?? "").trim();
+      if (!text) throw new Error("missing text");
+      const title = String(params.title ?? "").trim();
+      const kind = String(params.kind ?? "").trim();
+      pendingNote = null;
+      const shown = await showNoteInPage(ctx, { state: "done", kind, title, text });
+      if (shown) return "\u5DF2\u5C55\u793A\u5728\u5212\u8BCD\u5F39\u6846\u91CC\u3002";
+      return "\u5212\u8BCD\u5F39\u6846\u5DF2\u7ECF\u5173\u95ED,\u6CA1\u80FD\u5C55\u793A\u2014\u2014\u5185\u5BB9\u4FDD\u7559\u5728\u672C\u6B21\u5DE5\u5177\u7ED3\u679C\u91CC;\u7528\u6237\u8981\u770B\u7684\u7B54\u6848\u8BF7\u5199\u5728\u5BF9\u8BDD\u91CC\u3002";
+    }
+    case "browser_clips_list": {
+      const query = String(params.query ?? "").trim();
+      const tokens = tokensOf(query);
+      const rows = clips.filter((c) => matchesQuery({ url: c.url, title: `${c.title} ${c.text}` }, tokens)).slice(0, HISTORY_TOOL_LIMIT);
+      if (rows.length === 0) {
+        return query ? `\u6536\u85CF\u7684\u6587\u5B57\u91CC\u6CA1\u6709\u5339\u914D "${query}" \u7684\u5185\u5BB9(\u5171 ${clips.length} \u6761)` : "\u7528\u6237\u8FD8\u6CA1\u6709\u6536\u85CF\u8FC7\u7F51\u9875\u6587\u5B57(\u5728\u7F51\u9875\u91CC\u9009\u4E2D\u6587\u5B57,\u70B9\u5F39\u51FA\u7684\u300C\u6536\u85CF\u300D\u5373\u53EF)\u3002";
       }
-      case "browser_clips_list": {
-        const query = String(params.query ?? "").trim();
-        const tokens = tokensOf(query);
-        const rows = clips.filter((c) => matchesQuery({ url: c.url, title: `${c.title} ${c.text}` }, tokens)).slice(0, HISTORY_TOOL_LIMIT);
-        if (rows.length === 0) {
-          return query ? `\u6536\u85CF\u7684\u6587\u5B57\u91CC\u6CA1\u6709\u5339\u914D "${query}" \u7684\u5185\u5BB9(\u5171 ${clips.length} \u6761)` : "\u7528\u6237\u8FD8\u6CA1\u6709\u6536\u85CF\u8FC7\u7F51\u9875\u6587\u5B57(\u5728\u7F51\u9875\u91CC\u9009\u4E2D\u6587\u5B57,\u70B9\u5F39\u51FA\u7684\u300C\u6536\u85CF\u300D\u5373\u53EF)\u3002";
-        }
-        return rows.map((c, i) => {
-          if (c.kind === "page") {
-            const head = c.text.length > 80 ? `${c.text.slice(0, 80)}\u2026` : c.text;
-            return `${i + 1}. [\u6574\u9875] ${c.title || c.url}
+      return rows.map((c, i) => {
+        if (c.kind === "page") {
+          const head = c.text.length > 80 ? `${c.text.slice(0, 80)}\u2026` : c.text;
+          return `${i + 1}. [\u6574\u9875] ${c.title || c.url}
    ${head}
    \u2014 ${c.url}(${formatWhen(c.at)})`;
-          }
-          const body = c.text.length > 120 ? `${c.text.slice(0, 120)}\u2026` : c.text;
-          return `${i + 1}. ${body}
+        }
+        const body = c.text.length > 120 ? `${c.text.slice(0, 120)}\u2026` : c.text;
+        return `${i + 1}. ${body}
    \u2014 \u6765\u81EA ${c.title || c.url}(${formatWhen(c.at)})`;
-        }).join("\n\n");
-      }
-      default:
-        throw new Error(`unknown tool: ${name}`);
+      }).join("\n\n");
     }
+    default:
+      throw new Error(`unknown tool: ${name}`);
   }
-});
+}
+__name(handleTool, "handleTool");

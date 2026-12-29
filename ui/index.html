@@ -410,6 +410,37 @@
     #btn-memory:hover, #btn-clear:hover { background: hsl(var(--accent, 221 19% 17%)); }
     #btn-clear.armed { color: hsl(0 72% 62%); }
 
+    /* Memory banner (first-run choice / saved note / learned quick action).
+       In the document FLOW above #page-slot for the same reason as the
+       challenge strip: the engine view covers anything painted on top. */
+    #memory-banner {
+      flex: none;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      line-height: 1.45;
+      background: hsl(var(--accent, 221 19% 17%) / 0.55);
+      border-bottom: 1px solid hsl(var(--border, 217 9% 40%) / 0.5);
+    }
+    #memory-banner[hidden] { display: none; }
+    #memory-banner .mb-text { flex: 1 1 220px; min-width: 0; }
+    #memory-banner button {
+      flex: none;
+      border: 1px solid hsl(var(--border, 217 9% 40%) / 0.8);
+      border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      font-size: 11px;
+      padding: 2px 8px;
+      cursor: pointer;
+    }
+    #memory-banner button:hover { background: hsl(var(--accent, 221 19% 17%)); }
+    #memory-banner button.on { border-color: hsl(var(--ring, 218 100% 65%)); color: hsl(var(--ring, 218 100% 65%)); }
+    #toolbar #btn-tools { width: auto; padding: 0 8px; font-size: 12px; font-weight: 500; }
+
     /* Anti-bot challenge strip. In the document FLOW above #page-slot: the
        engine view covers that region, so any overlay drawn here would be
        hidden behind the page. Shrinking the slot is the only visible spot. */
@@ -654,6 +685,366 @@
       font-size: 12.5px;
       color: hsl(var(--muted-foreground, 217 9% 59%));
     }
+
+    /* ── 本站经验 redesign: toolbar button, memory banner, drawer ── */
+    #toolbar #btn-tools {
+      width: auto;
+      padding: 0 10px;
+      font-size: 12px;
+      font-weight: 500;
+      border-radius: 6px;
+    }
+    #toolbar #btn-tools.on { background: hsl(var(--accent, 221 19% 17%)); color: hsl(var(--foreground, 220 21% 92%)); }
+
+    .ui-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      background: transparent;
+      color: hsl(var(--foreground, 220 21% 92%));
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .ui-btn:hover { background: hsl(var(--accent, 221 19% 17%)); }
+    .ui-btn.primary {
+      background: hsl(var(--ring, 218 100% 65%));
+      border-color: transparent;
+      color: #fff;
+    }
+    .ui-btn.primary:hover { background: hsl(var(--ring, 218 100% 65%)); filter: brightness(1.06); }
+    .ui-btn.ui-icon { width: 26px; padding: 0; justify-content: center; font-size: 14px; }
+
+    #memory-banner { padding: 0; background: hsl(var(--card, 222 15% 11%)); }
+    #memory-banner .mb-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      width: 100%;
+      padding: 10px 12px;
+    }
+    #memory-banner .mb-icon {
+      flex: none;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: hsl(var(--accent, 221 19% 17%));
+      font-size: 13px;
+    }
+    #memory-banner .mb-icon.ok { color: hsl(145 55% 40%); }
+    #memory-banner .mb-body { flex: 1; min-width: 0; }
+    #memory-banner .mb-title { font-size: 12.5px; font-weight: 600; color: hsl(var(--foreground, 220 21% 92%)); }
+    #memory-banner .mb-sub {
+      margin-top: 2px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+      word-break: break-word;
+    }
+    #memory-banner .mb-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    #memory-banner .mb-option {
+      flex: 1 1 120px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      background: hsl(var(--background, 222 19% 7%));
+      text-align: left;
+      cursor: pointer;
+    }
+    #memory-banner .mb-option b { font-size: 11.5px; font-weight: 600; color: hsl(var(--foreground, 220 21% 92%)); }
+    #memory-banner .mb-option span { font-size: 10px; color: hsl(var(--muted-foreground, 217 9% 59%)); }
+    #memory-banner .mb-option:hover { border-color: hsl(var(--ring, 218 100% 65%) / 0.65); background: hsl(var(--accent, 221 19% 17%) / 0.5); }
+    #memory-banner .mb-actions { flex: none; display: flex; align-items: center; gap: 4px; }
+
+    #omnibox.tools { max-height: min(560px, 72vh); }
+    #omni-list { padding: 6px 0 8px; }
+    .sec {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 14px 3px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0;
+      color: hsl(var(--foreground, 220 21% 92%) / 0.72);
+    }
+    .sec-toggle {
+      width: calc(100% - 16px);
+      margin: 2px 8px;
+      padding: 7px 8px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: hsl(var(--foreground, 220 21% 92%));
+    }
+    .sec-toggle:hover { background: hsl(var(--accent, 221 19% 17%) / 0.7); }
+    .sec-chev { margin-left: auto; color: hsl(var(--muted-foreground, 217 9% 59%)); font-size: 10px; }
+
+    .site-hero {
+      margin: 6px 8px 8px;
+      padding: 11px 12px 10px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      border-radius: 10px;
+      background: hsl(var(--accent, 221 19% 17%) / 0.28);
+    }
+    .site-hero-top { display: flex; align-items: center; gap: 8px; }
+    .site-hero-title { flex: 1; min-width: 0; }
+    .site-hero-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: hsl(var(--foreground, 220 21% 92%));
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .site-hero-sub { margin-top: 1px; font-size: 10.5px; color: hsl(var(--muted-foreground, 217 9% 59%)); }
+    .switch-label { font-size: 10.5px; color: hsl(var(--muted-foreground, 217 9% 59%)); white-space: nowrap; }
+    .switch {
+      position: relative;
+      flex: none;
+      width: 32px;
+      height: 18px;
+      padding: 0;
+      border: none;
+      border-radius: 999px;
+      background: hsl(var(--muted-foreground, 217 9% 59%) / 0.45);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+      transition: transform 0.15s;
+    }
+    .switch.on { background: hsl(var(--ring, 218 100% 65%)); }
+    .switch.on::after { transform: translateX(14px); }
+
+    .mode-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .mode-label { font-size: 10.5px; color: hsl(var(--muted-foreground, 217 9% 59%)); white-space: nowrap; }
+    .segmented {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: hsl(var(--accent, 221 19% 17%) / 0.7);
+    }
+    .segmented button {
+      border: 0;
+      background: transparent;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .segmented button:hover { color: hsl(var(--foreground, 220 21% 92%)); }
+    .segmented button.on {
+      background: hsl(var(--background, 222 19% 7%));
+      color: hsl(var(--foreground, 220 21% 92%));
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    }
+    .site-hero-hint {
+      margin-top: 8px;
+      font-size: 10.5px;
+      line-height: 1.5;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      height: 17px;
+      padding: 0 6px;
+      border-radius: 999px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      font-size: 9.5px;
+      font-weight: 500;
+      line-height: 1;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+      white-space: nowrap;
+    }
+    .tag.ai {
+      color: hsl(var(--ring, 218 100% 65%));
+      border-color: hsl(var(--ring, 218 100% 65%) / 0.35);
+      background: hsl(var(--ring, 218 100% 65%) / 0.08);
+    }
+    .tag.user { color: hsl(var(--foreground, 220 21% 92%) / 0.78); }
+    .tag.bad {
+      color: hsl(var(--destructive, 0 70% 62%));
+      border-color: hsl(var(--destructive, 0 70% 62%) / 0.35);
+      background: hsl(var(--destructive, 0 70% 62%) / 0.08);
+    }
+    .tag.muted { opacity: 0.8; }
+
+    .mem-row {
+      align-items: flex-start;
+      margin: 0 8px;
+      padding: 7px 8px;
+      border-radius: 8px;
+    }
+    .mem-row:hover { background: hsl(var(--accent, 221 19% 17%) / 0.45); }
+    .mem-text { font-size: 12.5px; line-height: 1.45; }
+    .mem-sub { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+    .mem-reason {
+      margin-top: 4px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: hsl(var(--destructive, 0 70% 62%));
+      word-break: break-word;
+    }
+    .mem-reason .tag { margin-right: 5px; vertical-align: 1px; }
+    .mem-row .row-x,
+    .recipe-row .row-x {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 6px;
+      font-size: 12px;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+    }
+    .mem-row .row-x:hover,
+    .recipe-row .row-x:hover { background: hsl(var(--accent, 221 19% 17%)); color: hsl(var(--foreground, 220 21% 92%)); }
+    .mem-add { margin: 4px 8px 2px; padding: 0; }
+    .mem-add .mem-input {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: hsl(var(--background, 222 19% 7%));
+      font-size: 12px;
+    }
+    .mem-add .mem-input:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
+    .mem-add button {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 8px;
+      background: hsl(var(--accent, 221 19% 17%) / 0.45);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .mem-add button:hover { background: hsl(var(--accent, 221 19% 17%)); }
+    .mem-err { padding: 4px 14px; }
+    .mem-history {
+      margin: 4px 8px 8px;
+      padding: 8px 10px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      border-radius: 8px;
+      background: hsl(var(--accent, 221 19% 17%) / 0.25);
+    }
+    .mem-hist-title { font-size: 10.5px; margin-bottom: 4px; }
+
+    .recipe-row { margin: 0 8px; padding: 7px 8px; border-radius: 8px; }
+    .recipe-row:hover { background: hsl(var(--accent, 221 19% 17%) / 0.45); }
+    .page-row { cursor: pointer; }
+    .recipe-row .row-title { font-weight: 500; }
+    .recipe-row .row-url { margin-top: 1px; }
+    .recipe-note { padding: 4px 14px 8px; font-size: 10.5px; line-height: 1.5; }
+    .mem-center {
+      width: calc(100% - 16px);
+      margin: 8px 8px 10px;
+      padding: 9px 10px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      border-radius: 10px;
+      background: hsl(var(--accent, 221 19% 17%) / 0.22);
+    }
+    .mem-center:hover { background: hsl(var(--accent, 221 19% 17%) / 0.5); }
+    .mem-center-ico {
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      background: hsl(var(--background, 222 19% 7%));
+      font-size: 13px;
+    }
+    .mem-center .row-title { font-size: 12px; font-weight: 600; }
+    .mem-center .row-url { font-size: 10px; margin-top: 1px; }
+    .run-fail { margin: 0 8px 4px; padding: 6px 8px; border-radius: 8px; background: hsl(var(--accent, 221 19% 17%) / 0.25); }
+
+    /* Loading spinner + in-page find bar */
+    #url-loading {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #url-loading[hidden] { display: none; }
+    .spinner {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 2px solid hsl(var(--muted-foreground, 217 9% 59%) / 0.35);
+      border-top-color: hsl(var(--ring, 218 100% 65%));
+      animation: pi-spin 0.7s linear infinite;
+    }
+    @keyframes pi-spin { to { transform: rotate(360deg); } }
+    #find-bar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 8px;
+      border-bottom: 1px solid hsl(var(--border, 218 14% 20%));
+      background: hsl(var(--card, 222 15% 11%));
+    }
+    #find-bar[hidden] { display: none; }
+    #find-bar input {
+      flex: 1;
+      min-width: 0;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid hsl(var(--border, 218 14% 20%));
+      background: hsl(var(--background, 222 19% 7%));
+      color: hsl(var(--foreground, 220 21% 92%));
+      font-size: 12px;
+      outline: none;
+    }
+    #find-bar input:focus { border-color: hsl(var(--ring, 218 100% 65%)); }
+    #find-count {
+      flex: none;
+      min-width: 40px;
+      text-align: center;
+      font-size: 11px;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+      font-variant-numeric: tabular-nums;
+    }
+    #find-bar button {
+      flex: none;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: hsl(var(--muted-foreground, 217 9% 59%));
+      font-size: 13px;
+      cursor: pointer;
+    }
+    #find-bar button:hover { background: hsl(var(--accent, 221 19% 17%)); color: hsl(var(--foreground, 220 21% 92%)); }
   </style>
 </head>
 <body>
@@ -663,9 +1054,10 @@
     <button id="btn-forward" title="前进" aria-label="前进"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
     <button id="btn-reload" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
     <button id="btn-star" title="收藏此页" aria-label="收藏此页" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
-    <button id="btn-tools" title="本站工具：记忆 · 配方 · 采集 · 运行记录" aria-label="本站工具"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19.5 10H13z"/></svg></button>
+    <button id="btn-tools" title="本站经验：这个网站的记忆、快捷操作" aria-label="本站经验">本站</button>
     <button id="btn-imt" title="整页工具：翻译 · 朗读 · 解释 · 分析 · 存正文" aria-label="整页工具" aria-expanded="false" aria-controls="imt-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg><svg class="imt-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <input id="url" type="text" spellcheck="false" placeholder="输入网址,回车打开" autocomplete="off" />
+    <span id="url-loading" hidden title="正在加载…"><span class="spinner"></span></span>
   </div>
 
   <div id="imt-row" hidden>
@@ -692,6 +1084,16 @@
     <button type="button" class="ir-close" id="ir-close" title="收起">×</button>
   </div>
 
+  <div id="find-bar" hidden>
+    <input id="find-input" type="text" placeholder="在页面中查找" spellcheck="false" autocomplete="off" />
+    <span id="find-count">0/0</span>
+    <button type="button" id="find-prev" title="上一个 (Shift+Enter)">↑</button>
+    <button type="button" id="find-next" title="下一个 (Enter)">↓</button>
+    <button type="button" id="find-close" title="关闭 (Esc)">×</button>
+  </div>
+
+  <div id="memory-banner" hidden></div>
+
   <div id="omnibox" hidden>
     <div id="omni-list"></div>
     <div id="omni-foot">
@@ -701,7 +1103,7 @@
       <label id="sel-wrap" title="开启后,在网页里选中文字会在选区下方弹出操作条">
         <input type="checkbox" id="chk-sel" /> 划词
       </label>
-      <button id="btn-memory" title="所有站点的记忆、跨站工作流与失败账本">记忆中心</button>
+      <button id="btn-memory" title="所有网站的 AI 记忆、快捷操作和高级规则">全部网站</button>
       <button id="btn-clear" title="删除全部历史记录">清空历史</button>
     </div>
   </div>
@@ -722,8 +1124,8 @@
     <div id="nt-favs" class="nt-grid"></div>
     <div id="nt-empty" class="nt-empty" hidden>收藏的网页会出现在这里。打开一个网页，点地址栏右侧的 ★ 收藏。</div>
     <button id="nt-memory" class="nt-center" type="button">
-      <span class="nt-title">🌐 记忆中心</span>
-      <span class="nt-url">所有站点 · 跨站工作流 · 失败账本</span>
+      <span class="nt-title">🌐 全部网站</span>
+      <span class="nt-url">所有网站的记忆 · 快捷操作 · 高级规则</span>
     </button>
   </div>
 
@@ -744,6 +1146,11 @@
       var chkPrivate = document.getElementById('chk-private');
       var chkSel = document.getElementById('chk-sel');
       var btnClear = document.getElementById('btn-clear');
+      var memoryBanner = document.getElementById('memory-banner');
+      var urlLoading = document.getElementById('url-loading');
+      var findBar = document.getElementById('find-bar');
+      var findInput = document.getElementById('find-input');
+      var findCount = document.getElementById('find-count');
 
       // Bind the host engine views. `#page-slot-a` carries the focused tab;
       // `#page-slot-b` carries the split's right pane (its tag is empty while
@@ -1190,9 +1597,11 @@
         title: '',
         favorited: false,       // this PAGE is bookmarked
         site: '',               // registrable domain on screen
-        siteTrusted: false,     // the SITE is authorized (any bookmark under it)
+        siteTrusted: false,     // this site is favorited → AI may learn it automatically
+        notices: [],            // transient ("已记住" / "已存为快捷操作") notices
+        authOpen: true,
+        advOpen: false,         // advanced (reads / workflow / run ledger) fold
         siteFavoriteCount: 0,
-        revokeConfirm: false,
         private: false,
         selPopup: true,
         favorites: [],   // last omnibox.search answer
@@ -1205,10 +1614,10 @@
         collections: [], // deterministic reading recipes for the CURRENT site
         collectOpen: true,  // same for collections; the header carries the count
         collectView: null, // {id, busy, result, error} while running/showing one
-        memory: [],      // long-term notes the user wrote for the CURRENT site
+        sitePages: [],   // pages known for the current site (visited / recorded)
+        memory: [],      // long-term notes for the CURRENT site
         memorySite: '',
         memoryOrigin: '',
-        memoryFavorited: false, // whether those notes are injected on navigation
         runs: [],        // recent browser_act runs for the CURRENT site
         memEditId: '',   // note being edited inline
         memHistoryId: '', // note whose revisions are open
@@ -1219,6 +1628,9 @@
         running: null,   // recipe being test-run (executes for real)
         active: -1,      // highlighted row across both sections
         tabs: [],        // this conversation's tabs (mirror of the backend)
+        tabsKey: '',     // last applied tabs payload (dedupes duplicate pushes)
+        loading: false,  // engine is loading (spinner in the toolbar)
+        findOpen: false, // in-page find bar visible
         activeTabId: '',
         engineTabId: '', // the engine tab THIS host tab shows
         split: null,     // [leftTabId, rightTabId] while the panes are split
@@ -1258,17 +1670,110 @@
         // textContent here would erase the icon.
         btnStar.classList.toggle('on', state.favorited);
         btnStar.setAttribute('aria-pressed', state.favorited ? 'true' : 'false');
-        // Two scopes, on purpose: the star is THIS PAGE, the bolt is the
-        // SITE. One bookmark authorizes the platform; a sibling subdomain's
-        // star can be hollow while the bolt is still there.
-        var toolsUsable = usable && state.siteTrusted;
-        btnTools.hidden = !toolsUsable;
-        if (!toolsUsable && state.toolsOpen) closeOmnibox();
+        // 「本站」 stays available on every web page: on an unfavorited site it
+        // explains that favoriting is what turns memory on.
+        btnTools.hidden = !usable;
+        if (!usable && state.toolsOpen) closeOmnibox();
         btnStar.title = state.favorited
-          ? '取消收藏本页（不会立刻收回本站授权；删掉本站最后一个收藏或在 ⚡ 里取消）'
-          : state.siteTrusted
-            ? '本站已授权；点此收藏本页'
-            : '收藏此页（收藏后授权本站工具：记忆 · 配方 · 采集）';
+          ? '取消收藏本页（取消后 AI 不再自动记住本站）'
+          : '收藏此页（收藏后 AI 会自动记住这个网站的用法）';
+      }
+
+
+      function updateLoading() {
+        if (urlLoading) urlLoading.hidden = !state.loading;
+      }
+
+      function openFindBar() {
+        findBar.hidden = false;
+        state.findOpen = true;
+        findInput.focus();
+        findInput.select();
+      }
+      function closeFindBar() {
+        findBar.hidden = true;
+        state.findOpen = false;
+        findCount.textContent = '';
+        window.piSDK.request('find.close', {}).catch(function () {});
+        input.focus();
+      }
+      function runFind(forward, findNext) {
+        var text = findInput.value;
+        if (!text) {
+          findCount.textContent = '0/0';
+          window.piSDK.request('find.close', {}).catch(function () {});
+          return;
+        }
+        window.piSDK
+          .request('find.search', {
+            text: text,
+            forward: forward !== false,
+            findNext: findNext === true,
+          })
+          .catch(function () {});
+      }
+      function runShortcut(action) {
+        if (action === 'find') { openFindBar(); return; }
+        if (action === 'newTab') { act('tabs.new', {}); return; }
+        if (action === 'closeTab') {
+          var id = state.engineTabId || state.activeTabId;
+          if (id) act('tabs.close', { tabId: id });
+          return;
+        }
+        if (action === 'address') {
+          input.focus();
+          input.select();
+        }
+      }
+      findInput.addEventListener('input', function () { runFind(true, false); });
+      findInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); runFind(!e.shiftKey, true); return; }
+        if (e.key === 'Escape') { e.preventDefault(); closeFindBar(); }
+      });
+      document.getElementById('find-prev').addEventListener('click', function () { runFind(false, true); });
+      document.getElementById('find-next').addEventListener('click', function () { runFind(true, true); });
+      document.getElementById('find-close').addEventListener('click', closeFindBar);
+      document.addEventListener('keydown', function (e) {
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+        var k = String(e.key || '').toLowerCase();
+        if (k === 'f') { e.preventDefault(); openFindBar(); }
+        else if (k === 't') { e.preventDefault(); act('tabs.new', {}); }
+        else if (k === 'w') {
+          e.preventDefault();
+          var id = state.engineTabId || state.activeTabId;
+          if (id) act('tabs.close', { tabId: id });
+        } else if (k === 'l') { e.preventDefault(); input.focus(); input.select(); }
+      });
+
+      /** First-run memory choice, or the latest saved-note / learned-action notice. */
+      function renderMemoryBanner() {
+        var notice = state.notices && state.notices[0];
+        if (!notice) {
+          memoryBanner.hidden = true;
+          memoryBanner.innerHTML = '';
+          return;
+        }
+        memoryBanner.hidden = false;
+        var isRecipe = notice.kind === 'recipe';
+        memoryBanner.innerHTML =
+          '<div class="mb-card">' +
+            '<div class="mb-icon ok">' + (isRecipe ? '⚡' : '✓') + '</div>' +
+            '<div class="mb-body">' +
+              '<div class="mb-title">' +
+                (isRecipe ? '已存为快捷操作' : '已记住 · ' + esc(notice.site || '本站')) +
+              '</div>' +
+              '<div class="mb-sub">' +
+                (isRecipe
+                  ? '「' + esc(notice.text) + '」下次说这个名字，AI 就会照做。'
+                  : esc(notice.text)) +
+              '</div>' +
+            '</div>' +
+            '<div class="mb-actions">' +
+              '<button type="button" class="ui-btn primary" data-notice-open="' + esc(notice.id) + '">查看</button>' +
+              '<button type="button" class="ui-btn" data-notice-undo="' + esc(notice.id) + '">撤销</button>' +
+              '<button type="button" class="ui-btn ui-icon" data-notice-dismiss="' + esc(notice.id) + '" title="知道了">×</button>' +
+            '</div>' +
+          '</div>';
       }
 
       // ── New-tab page (favorites) ──
@@ -1324,6 +1829,7 @@
         if (omnibox.hidden) {
           omnibox.hidden = false;
           omnibox.classList.toggle('tools', !!state.toolsOpen);
+          btnTools.classList.toggle('on', !!state.toolsOpen);
           refreshList();
         }
       }
@@ -1331,6 +1837,7 @@
       function closeOmnibox() {
         omnibox.hidden = true;
         omnibox.classList.remove('tools');
+        btnTools.classList.remove('on');
         state.toolsOpen = false;
         state.active = -1;
         // A test run is a VIEW inside the dropdown, not a mode: closing the
@@ -1386,7 +1893,9 @@
             state.memory = (mr && mr.notes) || [];
             state.memorySite = (mr && mr.site) || '';
             state.memoryOrigin = (mr && mr.origin) || '';
-            state.memoryFavorited = !!(mr && mr.favorited);
+            if (mr) {
+              state.siteTrusted = mr.siteEnabled !== false && mr.siteTrusted !== false;
+            }
             renderList();
           })
           .catch(function () {});
@@ -1404,6 +1913,13 @@
           .then(function (cr) {
             if (wantedUrl !== state.url) return;
             state.collections = (cr && cr.collections) || [];
+            renderList();
+          })
+          .catch(function () {});
+        window.piSDK.request('sitePages.list', { url: state.url })
+          .then(function (pr) {
+            if (wantedUrl !== state.url) return;
+            state.sitePages = (pr && pr.pages) || [];
             renderList();
           })
           .catch(function () {});
@@ -1700,254 +2216,257 @@
           return;
         }
 
-        if (state.siteTrusted) {
+        // ── Two states only: favorited = auto-learn; not favorited = first visit ──
+        if (!state.siteTrusted) {
           rows.push(
-            state.revokeConfirm
-              ? '<div class="tools-bar danger">' +
-                  '<span>取消后，本站记忆、配方、采集不再提供给 AI；会删除本站 ' +
-                    state.siteFavoriteCount + ' 个收藏。</span>' +
-                  '<button data-revoke-cancel>再想想</button>' +
-                  '<button data-revoke-confirm>确定取消</button>' +
-                '</div>'
-              : '<div class="tools-bar">' +
-                  '<span>本站已授权 · ' + esc(state.site || '') + '</span>' +
-                  '<button data-revoke-site>取消本站授权</button>' +
-                '</div>',
+            '<div class="site-hero">' +
+              '<div class="site-hero-top">' +
+                '<div class="site-hero-title">' +
+                  '<div class="site-hero-name">' + esc(state.site || '当前网站') + '</div>' +
+                  '<div class="site-hero-sub">还没有收藏这个网站</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="site-hero-hint">收藏后，AI 会自动记住在这个网站操作成功时学到的有用事实和操作；不收藏就每次都当第一次来，AI 直接处理（不读不写记忆，也不用采集）。</div>' +
+              '<div class="mode-row"><button type="button" class="ui-btn primary" data-fav-site="1">★ 收藏这个网站</button></div>' +
+            '</div>',
+          );
+        } else {
+          rows.push(
+            '<div class="site-hero">' +
+              '<div class="site-hero-top">' +
+                '<div class="site-hero-title">' +
+                  '<div class="site-hero-name">' + esc(state.site || '当前网站') + '</div>' +
+                  '<div class="site-hero-sub">已收藏 · AI 会自动记住这个网站的用法</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="site-hero-hint">操作成功后自动记下有用的事实（顶部提示可撤销）；同一套操作第二次成功会自动存成快捷操作。记下的内容可以在这里修改或删除。</div>' +
+            '</div>',
           );
         }
-        // ── Site memory: what the user taught us about this site ──
-        // Shown once the site is favorited (an empty slate to write into) or
-        // when notes already exist (including after unfavoriting, where they
-        // stay but are no longer injected).
-        if (state.memory.length || (state.favorited && state.memoryOrigin)) {
-          rows.push('<div class="sec">🧠 本站记忆' + (state.memorySite ? ' · ' + esc(state.memorySite) : '') + '</div>');
+
+        // ── Pages known for this site (visited / recorded — not a crawl) ──
+        if (state.sitePages.length) {
+          rows.push(
+            '<div class="sec">🔗 去过的页面 · ' + state.sitePages.length + '</div>',
+          );
+          var shownPages = state.sitePages.slice(0, 8);
+          for (i = 0; i < shownPages.length; i++) {
+            var sp = shownPages[i];
+            var spSrc = (sp.sources || []).filter(function (x) { return x !== '浏览'; })[0] || '';
+            var spFrom = '';
+            if (sp.discoveredFrom) {
+              var fromPath = String(sp.discoveredFrom).replace(/^https?:\/\/[^/]+/, '') || '/';
+              spFrom = ' · 从 ' + fromPath + (sp.discoveredBy ? '（' + sp.discoveredBy + '）' : '') + '过去';
+            }
+            rows.push(
+              '<div class="recipe-row page-row" data-open-page="' + esc(sp.url) + '" role="button" tabindex="0" title="' + esc(sp.url) + '">' +
+                '<div class="row-main">' +
+                  '<div class="row-title">' + esc(sp.title || displayUrl(sp.url)) + '</div>' +
+                  '<div class="row-url">' + esc(displayUrl(sp.url)) + (spSrc ? ' · ' + esc(spSrc) : '') + esc(spFrom) + '</div>' +
+                '</div>' +
+                '<span class="row-side">打开 ›</span>' +
+              '</div>',
+            );
+          }
+          if (state.sitePages.length > shownPages.length) {
+            rows.push('<div class="recipe-note">还有 ' + (state.sitePages.length - shownPages.length) + ' 个页面未列出（可让 AI 用 browser_site_pages 查询或搜索）。</div>');
+          }
+        }
+
+        // ── 这个网站的记忆 ──
+        if (state.siteTrusted && (state.memoryOrigin || state.memory.length)) {
+          rows.push(
+            '<div class="sec">🧠 这个网站的记忆' + (state.memorySite ? ' · ' + esc(state.memorySite) : '') +
+              (state.memory.length ? ' · ' + state.memory.length + ' 条' : '') +
+            '</div>',
+          );
           var suspectNotes = state.memory.filter(function (n) { return !!n.suspect; });
-          var pendingNotes = state.memory.filter(function (n) { return !n.suspect && n.verified === false; });
-          var confirmedNotes = state.memory.filter(function (n) { return !n.suspect && n.verified !== false; });
-          // Suspect first: the page has already contradicted these, so they are
-          // paused and are the only rows with a correctness problem.
+          var regularNotes = state.memory.filter(function (n) { return !n.suspect; });
           if (suspectNotes.length) {
-            rows.push('<div class="sec mem-sub-sec">可疑 · ' + suspectNotes.length + ' · AI 报告与页面不符，已暂停提供</div>');
+            rows.push('<div class="sec mem-sub-sec">已暂停 · ' + suspectNotes.length + ' · 页面和它不符，等你核对</div>');
             for (i = 0; i < suspectNotes.length; i++) {
               (function (sn) {
                 rows.push(
                   '<div class="mem-row suspect">' +
                     '<div class="mem-main">' +
                       '<div class="mem-text">' + esc(sn.text) + '</div>' +
-                      '<div class="mem-reason">AI 报告：' + esc(sn.suspect.reason) + '</div>' +
+                      '<div class="mem-reason"><span class="tag bad">已暂停 · 页面和它不符</span>' + esc(sn.suspect.reason) + '</div>' +
                     '</div>' +
-                    '<button class="row-x" data-mem-resolve="' + esc(sn.id) + '" title="我核对过页面，这条仍然正确：恢复并提供">✓</button>' +
+                    '<button class="row-x" data-mem-resolve="' + esc(sn.id) + '" title="我核对过页面，这条仍然正确：恢复">✓</button>' +
                     '<button class="row-x" data-mem-del="' + esc(sn.id) + '" title="删除这条记忆">✕</button>' +
                   '</div>'
                 );
               })(suspectNotes[i]);
             }
           }
-          // Pending next: an unconfirmed AI observation needs the user's hand.
-          if (pendingNotes.length) {
-            rows.push('<div class="sec mem-sub-sec">待确认 · ' + pendingNotes.length + ' · AI 观察到的事实，确认后才会当作你写的</div>');
-            for (i = 0; i < pendingNotes.length; i++) {
-              (function (pn) {
-                rows.push(
-                  '<div class="mem-row">' +
-                    '<div class="mem-main">' +
-                      '<div class="mem-text">' + esc(pn.text) + '</div>' +
-                      '<div class="mem-sub">AI 观察 · 未确认</div>' +
-                    '</div>' +
-                    '<button class="row-x" data-mem-confirm="' + esc(pn.id) + '" title="确认这条：以后当作用户知识">✓</button>' +
-                    '<button class="row-x" data-mem-del="' + esc(pn.id) + '" title="丢弃这条 AI 记录">✕</button>' +
-                  '</div>'
-                );
-              })(pendingNotes[i]);
-            }
-          }
-          if (confirmedNotes.length) {
-            if (suspectNotes.length || pendingNotes.length) {
-              rows.push('<div class="sec mem-sub-sec">已确认 · ' + confirmedNotes.length + '</div>');
-            }
-            for (i = 0; i < confirmedNotes.length; i++) {
-              var note = confirmedNotes[i];
-              if (state.memHistoryId === note.id) {
-                var revs = (note.revisions || []).slice().reverse();
-                var hist =
-                  '<div class="mem-history" data-mem-hist-id="' + esc(note.id) + '">' +
-                    '<div class="mem-hist-title">修订历史 · ' + esc(note.text.slice(0, 24)) + '</div>';
-                if (!revs.length) hist += '<div class="mem-hist-empty">还没有历史记录</div>';
-                for (var h = 0; h < revs.length; h++) {
-                  var rev = revs[h];
-                  hist +=
-                    '<div class="mem-hist-row">' +
-                      '<span class="mem-hist-when">' + esc(whenLabel(rev.at)) + '</span>' +
-                      '<span class="mem-hist-by">' + (rev.by === 'agent' ? 'AI' : '你') + '</span>' +
-                      '<span class="mem-hist-text">' + esc(rev.text) + '</span>' +
-                      '<button class="row-x" data-mem-restore="' + rev.at + '" title="恢复到这一版">↺</button>' +
-                    '</div>';
-                }
-                hist += '<div class="re-actions"><button class="mem-hist-close">关闭</button></div></div>';
-                rows.push(hist);
-                continue;
+          for (i = 0; i < regularNotes.length; i++) {
+            var note = regularNotes[i];
+            if (state.memHistoryId === note.id) {
+              var revs = (note.revisions || []).slice().reverse();
+              var hist =
+                '<div class="mem-history" data-mem-hist-id="' + esc(note.id) + '">' +
+                  '<div class="mem-hist-title">修订历史 · ' + esc(note.text.slice(0, 24)) + '</div>';
+              if (!revs.length) hist += '<div class="mem-hist-empty">还没有历史记录</div>';
+              for (var h = 0; h < revs.length; h++) {
+                var rev = revs[h];
+                hist +=
+                  '<div class="mem-hist-row">' +
+                    '<span class="mem-hist-when">' + esc(whenLabel(rev.at)) + '</span>' +
+                    '<span class="mem-hist-by">' + (rev.by === 'agent' ? 'AI' : '你') + '</span>' +
+                    '<span class="mem-hist-text">' + esc(rev.text) + '</span>' +
+                    '<button class="row-x" data-mem-restore="' + rev.at + '" title="恢复到这一版">↺</button>' +
+                  '</div>';
               }
-              if (state.memEditId === note.id) {
-                rows.push(
-                  '<div class="mem-add" data-mem-edit-id="' + esc(note.id) + '">' +
-                    '<input class="mem-input mem-edit-input" value="' + esc(note.text) + '">' +
-                    '<button class="mem-edit-save">保存</button>' +
-                    '<button class="mem-cancel">取消</button>' +
-                  '</div>'
-                );
-                continue;
-              }
-              var off = note.enabled === false;
+              hist += '<div class="re-actions"><button class="mem-hist-close">关闭</button></div></div>';
+              rows.push(hist);
+              continue;
+            }
+            if (state.memEditId === note.id) {
               rows.push(
-                '<div class="mem-row' + (off ? ' off' : '') + '">' +
-                  '<div class="mem-main">' +
-                    '<div class="mem-text">' + esc(note.text) + '</div>' +
-                    '<div class="mem-sub">' + (note.by === 'agent' ? 'AI 记的' : '你记的') + (off ? ' · 已停用' : '') + '</div>' +
-                  '</div>' +
-                  '<button class="row-x" data-mem-toggle="' + esc(note.id) + '" title="' +
-                    (off ? '启用：AI 打开本站时会看到' : '停用：暂时不再提供给 AI') + '">' +
-                    (off ? '▶' : '⏸') +
-                  '</button>' +
-                  '<button class="row-x" data-mem-history="' + esc(note.id) + '" title="修订历史（可恢复）">↺</button>' +
-                  '<button class="row-x" data-mem-edit="' + esc(note.id) + '" title="编辑">✎</button>' +
-                  '<button class="row-x" data-mem-del="' + esc(note.id) + '" title="删除">✕</button>' +
+                '<div class="mem-add" data-mem-edit-id="' + esc(note.id) + '">' +
+                  '<input class="mem-input mem-edit-input" value="' + esc(note.text) + '">' +
+                  '<button class="mem-edit-save">保存</button>' +
+                  '<button class="mem-cancel">取消</button>' +
                 '</div>'
               );
+              continue;
             }
+            var off = note.enabled === false;
+            rows.push(
+              '<div class="mem-row' + (off ? ' off' : '') + '">' +
+                '<div class="mem-main">' +
+                  '<div class="mem-text">' + esc(note.text) + '</div>' +
+                  '<div class="mem-sub"><span class="tag ' + (note.by === 'agent' ? 'ai' : 'user') + '">' + (note.by === 'agent' ? 'AI 记的' : '你记的') + '</span>' +
+                    (off ? '<span class="tag muted">已停用</span>' : '') +
+                    (note.origin && state.memoryOrigin && note.origin !== state.memoryOrigin
+                      ? '<span class="tag muted" title="' + esc(note.origin) + '">' + esc(String(note.origin).replace(/^https?:\/\//, '')) + '</span>'
+                      : '') +
+                    (note.path && note.path !== '/'
+                      ? '<span class="tag muted" title="' + esc((note.origin || '') + note.path) + '">' + esc(note.path.length > 24 ? '…' + note.path.slice(-23) : note.path) + '</span>'
+                      : '') +
+                  '</div>' +
+                '</div>' +
+                '<button class="row-x" data-mem-toggle="' + esc(note.id) + '" title="' +
+                  (off ? '启用：AI 打开本站时会看到' : '停用：暂时不再提供给 AI') + '">' +
+                  (off ? '▶' : '⏸') +
+                '</button>' +
+                '<button class="row-x" data-mem-history="' + esc(note.id) + '" title="修订历史（可恢复）">↺</button>' +
+                '<button class="row-x" data-mem-edit="' + esc(note.id) + '" title="编辑">✎</button>' +
+                '<button class="row-x" data-mem-del="' + esc(note.id) + '" title="删除">✕</button>' +
+              '</div>'
+            );
           }
           rows.push(
-            '<div class="mem-add">' +
-              '<input class="mem-input" value="' + esc(state.memDraft) + '" ' +
-                'placeholder="这个站是干什么的？例如：公司电商后台，常导出订单">' +
-              '<button class="mem-add-btn"' + (state.memory.length >= 40 ? ' disabled' : '') + '>记住</button>' +
-            '</div>'
-          );
-          rows.push(
             '<div class="recipe-note">' +
-              (state.memoryFavorited
-                ? 'AI 打开本站时会先看到这些记忆，并知道这是记忆、不是实时页面。'
-                : '本站还没授权：记忆先存着，收藏本站后才会提供给 AI。') +
+              'AI 打开本站时会先带上和当前页面最相关的几条；这是记忆，不是页面实时状态。' +
             '</div>'
           );
           if (state.memError) rows.push('<div class="mem-err">' + esc(state.memError) + '</div>');
         }
-        // ── Failure ledger ──
-        // What broke, and which notes were in front of the agent when it did.
-        // The list is context for the user to judge, not an automatic verdict.
-        var failedRuns = state.runs.filter(function (r) { return !r.ok; }).slice(0, 3);
-        if (failedRuns.length) {
-          rows.push('<div class="sec">⚠ 最近的失败 · ' + (state.memorySite ? esc(state.memorySite) : '本站') + '</div>');
-          for (i = 0; i < failedRuns.length; i++) {
-            (function (run) {
-              var used = (run.injected || []).map(function (id) {
-                var hit = state.memory.filter(function (n) { return n.id === id; })[0];
-                return hit ? hit.text : id;
-              }).slice(0, 2).join('、');
-              rows.push(
-                '<div class="run-fail">' +
-                  '<div class="rf-where">第 ' + run.failedStep + ' 步失败：' + esc(run.error || '（没有记录原因）') + '</div>' +
-                  '<div class="rf-meta">' + esc(whenLabel(run.at)) +
-                    (run.recipeName ? ' · 配方「' + esc(run.recipeName) + '」' : ' · 临时操作') + '</div>' +
-                  '<div class="rf-meta">' + (used ? '当时带着记忆：' + esc(used) : '当时没有注入记忆') + '</div>' +
-                '</div>'
-              );
-            })(failedRuns[i]);
-          }
-        }
-        if (state.recipes.length) {
-          var recipeDrafts = 0;
-          for (i = 0; i < state.recipes.length; i++) {
-            if (state.recipes[i].status === 'draft') recipeDrafts += 1;
-          }
+
+        // ── 快捷操作 ──
+        if (state.siteTrusted && state.recipes.length) {
           rows.push(
             '<button type="button" class="sec sec-toggle" data-toggle-recipe="1" aria-expanded="' +
               (state.recipeOpen ? 'true' : 'false') + '">' +
-              '<span>⚡ ' + esc(state.recipeSite || '本站') + ' 配方 · ' + state.recipes.length +
-                (recipeDrafts ? ' · ' + recipeDrafts + ' 条草稿' : '') + '</span>' +
+              '<span>⚡ 快捷操作 · ' + state.recipes.length + '</span>' +
               '<span class="sec-chev">' + (state.recipeOpen ? '▾' : '▸') + '</span>' +
             '</button>'
           );
           if (state.recipeOpen) {
-          for (i = 0; i < state.recipes.length; i++) {
-            var rec = state.recipes[i];
-            var stale = rec.failures >= 2 ? ' · 已失效' : '';
-            // Where it broke last time — a stale row that says "第 2 步失败"
-            // is actionable; "已失效" alone sends the user into the editor blind.
-            var broke = rec.lastError ? ' · 上次第 ' + rec.lastError.step + ' 步失败' : '';
-            var host = rec.origin !== state.recipeOrigin ? esc(rec.origin.replace(/^https?:\/\//, '')) + ' · ' : '';
-            var draft = rec.status === 'draft' ? ' · 草稿（未确认）' : '';
-            rows.push(
-              '<div class="recipe-row">' +
-                '<div class="row-main">' +
-                  '<div class="row-title">' + esc(rec.name) + '</div>' +
-                  '<div class="row-url">' + host + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' + broke + stale + draft + '</div>' +
-                '</div>' +
-                (rec.status === 'draft'
-                  ? '<button class="row-x" data-promote="' + esc(rec.id) + '" title="确认这条配方：确认后 AI 打开本站会看到它">✓</button>'
-                  : '') +
-                '<button class="row-x" data-run="' + esc(rec.id) + '" title="运行这条配方（真的执行每一步）">▶</button>' +
-                '<button class="row-x" data-recipe-history="' + esc(rec.id) + '" title="修订历史（可恢复）">↺</button>' +
-                '<button class="row-x" data-edit="' + esc(rec.id) + '" title="编辑这条配方">✎</button>' +
-                '<button class="row-x" data-recipe="' + esc(rec.id) + '" title="删除这条配方">✕</button>' +
-              '</div>'
-            );
-          }
+            for (i = 0; i < state.recipes.length; i++) {
+              var rec = state.recipes[i];
+              var stale = rec.failures >= 2 ? ' · 已过时' : '';
+              var broke = rec.lastError ? ' · 上次第 ' + rec.lastError.step + ' 步失败' : '';
+              var host = rec.origin !== state.recipeOrigin ? esc(rec.origin.replace(/^https?:\/\//, '')) + ' · ' : '';
+              rows.push(
+                '<div class="recipe-row">' +
+                  '<div class="row-main">' +
+                    '<div class="row-title">' + esc(rec.name) + '</div>' +
+                    '<div class="row-url">' + host + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' + broke + stale + '</div>' +
+                  '</div>' +
+                  '<button class="row-x" data-run="' + esc(rec.id) + '" title="运行这条快捷操作（真的执行每一步）">▶</button>' +
+                  '<button class="row-x" data-recipe-history="' + esc(rec.id) + '" title="修订历史（可恢复）">↺</button>' +
+                  '<button class="row-x" data-edit="' + esc(rec.id) + '" title="' +
+                    (rec.failures >= 2 ? '修复这条快捷操作' : '编辑这条快捷操作') + '">✎</button>' +
+                  '<button class="row-x" data-recipe="' + esc(rec.id) + '" title="删除这条快捷操作">✕</button>' +
+                '</div>'
+              );
+            }
+            rows.push('<div class="recipe-note">同一个操作在本站成功做完两次后会自动存成快捷操作；你说“记住这个流程”时也会立刻保存。</div>');
           }
         }
-        // Deterministic reading recipes: run returns fields, not a page.
-        if (state.collections.length) {
+
+        if (state.siteTrusted && !state.memory.length && !state.recipes.length && !state.collections.length) {
+          rows.push('<div class="empty">这个网站还没有经验。让 AI 帮你在本站做事，操作成功后它会自动记下有用的事实。</div>');
+        }
+
+        // ── 高级：快捷读取 / 跨站流程 / 运行记录 ──
+        if (state.siteTrusted) {
           rows.push(
-            '<button type="button" class="sec sec-toggle" data-toggle-collect="1" aria-expanded="' +
-              (state.collectOpen ? 'true' : 'false') + '">' +
-              '<span>🧲 采集 · ' + state.collections.length + ' 条</span>' +
-              '<span class="sec-chev">' + (state.collectOpen ? '▾' : '▸') + '</span>' +
+            '<button type="button" class="sec sec-toggle" data-toggle-adv="1" aria-expanded="' +
+              (state.advOpen ? 'true' : 'false') + '">' +
+              '<span>高级 · 快捷读取 / 跨站流程 / 运行记录' +
+                (state.collections.length ? ' · 读取 ' + state.collections.length : '') + '</span>' +
+              '<span class="sec-chev">' + (state.advOpen ? '▾' : '▸') + '</span>' +
             '</button>'
           );
-          if (state.collectOpen) {
-          for (i = 0; i < state.collections.length; i++) {
-            var col = state.collections[i];
-            var stale = col.failures >= 2 ? ' · 已失效' : '';
-            var broke = col.lastError ? ' · 上次失败' : '';
-            var spec = '列表取 ' + col.list.fields.map(function (f) { return f.key; }).join('/');
-            if (col.detail) {
-              spec += ' · 进 ' + col.detail.count + ' 条取 ' + col.detail.fields.map(function (f) { return f.key; }).join('/');
+        }
+        if (state.siteTrusted && state.advOpen) {
+          if (state.collections.length) {
+            for (i = 0; i < state.collections.length; i++) {
+              var col = state.collections[i];
+              var cStale = col.failures >= 2 ? ' · 已过时' : '';
+              var cBroke = col.lastError ? ' · 上次失败' : '';
+              var spec = '列表取 ' + col.list.fields.map(function (f) { return f.key; }).join('/');
+              if (col.detail) {
+                spec += ' · 进 ' + col.detail.count + ' 条取 ' + col.detail.fields.map(function (f) { return f.key; }).join('/');
+              }
+              if (col.params && col.params.length) spec += ' · 参数 ' + col.params.join('/');
+              if (col.createdBy === 'preset') spec += ' · 预置';
+              rows.push(
+                '<div class="recipe-row">' +
+                  '<div class="row-main">' +
+                    '<div class="row-title">' + esc(col.name) + '</div>' +
+                    '<div class="row-url">快捷读取 · ' + esc(spec) + cStale + cBroke +
+                      (col.lastOk ? ' · 上次成功 ' + esc(whenLabel(col.lastOk)) : '') + '</div>' +
+                  '</div>' +
+                  '<button class="row-x" data-collect-run="' + esc(col.id) + '" title="运行快捷读取：真实打开页面，只返回字段（不调用模型）">▶</button>' +
+                  '<button class="row-x" data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">✕</button>' +
+                '</div>'
+              );
             }
-            if (col.params && col.params.length) {
-              spec += ' · 参数 ' + col.params.join('/');
+          }
+          var failedRuns = state.runs.filter(function (r) { return !r.ok; }).slice(0, 3);
+          if (failedRuns.length) {
+            rows.push('<div class="sec mem-sub-sec">最近失败的操作 · ' + (state.memorySite ? esc(state.memorySite) : '本站') + '</div>');
+            for (i = 0; i < failedRuns.length; i++) {
+              (function (run) {
+                var used = (run.injected || []).map(function (id) {
+                  var hit = state.memory.filter(function (n) { return n.id === id; })[0];
+                  return hit ? hit.text : id;
+                }).slice(0, 2).join('、');
+                rows.push(
+                  '<div class="run-fail">' +
+                    '<div class="rf-where">第 ' + run.failedStep + ' 步失败：' + esc(run.error || '（没有记录原因）') + '</div>' +
+                    '<div class="rf-meta">' + esc(whenLabel(run.at)) +
+                      (run.recipeName ? ' · 快捷操作「' + esc(run.recipeName) + '」' : ' · 临时操作') + '</div>' +
+                    '<div class="rf-meta">' + (used ? '当时带着记忆：' + esc(used) : '当时没有注入记忆') + '</div>' +
+                  '</div>'
+                );
+              })(failedRuns[i]);
             }
-            if (col.createdBy === 'preset') spec += ' · 预置';
-            rows.push(
-              '<div class="recipe-row">' +
-                '<div class="row-main">' +
-                  '<div class="row-title">' + esc(col.name) + '</div>' +
-                  '<div class="row-url">' + esc(spec) + stale + broke +
-                    (col.lastOk ? ' · 上次成功 ' + esc(whenLabel(col.lastOk)) : '') + '</div>' +
-                '</div>' +
-                '<button class="row-x" data-collect-run="' + esc(col.id) + '" title="运行采集：真实打开页面，只返回字段（不调用模型）">▶</button>' +
-                '<button class="row-x" data-collect-del="' + esc(col.id) + '" title="删除这条采集配方">✕</button>' +
-              '</div>'
-            );
           }
-          }
+          rows.push('<div class="recipe-note">跨站流程请在「全部网站」里管理。</div>');
         }
-        // Consent is shown where the recipes appear: this is what favoriting
-        // turned on, and where it can be undone. Folding the section away
-        // should not leave the disclaimer floating on its own.
-        if (state.favorited && state.recipeOpen) {
-          rows.push('<div class="recipe-note">本站已授权：成功完成的操作会自动记成快捷方式，条目可在上方删除。</div>');
-        }
-        if (!rows.length) {
-          rows.push('<div class="empty">本站还没有记忆、配方或采集。收藏本站并完成一次操作，或让 AI 建一条采集配方。</div>');
-        }
-        // Cross-site surface. The memory panel is hidden from the right-column
-        // rail (manifest `hidden`): it belongs to THIS plugin, and site assets
-        // are managed from this dropdown, so its door lives here too.
+
+        // Cross-site surface.
         rows.push(
           '<button class="mem-center" data-memory-center="1" type="button">' +
             '<span class="mem-center-ico">🌐</span>' +
             '<span class="mem-center-main">' +
-              '<span class="row-title">记忆中心</span>' +
-              '<span class="row-url">所有站点 · 跨站工作流 · 失败账本</span>' +
+              '<span class="row-title">全部网站</span>' +
+              '<span class="row-url">所有网站的记忆 · 快捷操作 · 高级规则</span>' +
             '</span>' +
             '<span class="row-side">›</span>' +
           '</button>'
@@ -2139,15 +2658,39 @@
         var target = e.target;
         // ── Fold site assets in/out ──
         var assetToggle = target.closest
-          ? target.closest('[data-toggle-recipe], [data-toggle-collect]')
+          ? target.closest('[data-toggle-recipe], [data-toggle-collect], [data-toggle-adv]')
           : null;
         if (assetToggle) {
           if (assetToggle.hasAttribute('data-toggle-recipe')) {
             state.recipeOpen = !state.recipeOpen;
+          } else if (assetToggle.hasAttribute('data-toggle-adv')) {
+            state.advOpen = !state.advOpen;
           } else {
             state.collectOpen = !state.collectOpen;
           }
           renderList();
+          return;
+        }
+        var openPageRow = target.closest ? target.closest('[data-open-page]') : null;
+        if (openPageRow) {
+          var openUrl = openPageRow.getAttribute('data-open-page') || '';
+          closeOmnibox();
+          if (openUrl) {
+            state.loading = true;
+            updateLoading();
+            act('nav.open', { url: openUrl });
+          }
+          return;
+        }
+        var favSiteBtn = target.closest ? target.closest('[data-fav-site]') : null;
+        if (favSiteBtn) {
+          window.piSDK.request('favorites.toggle', { url: state.url, title: state.title })
+            .then(function () {
+              state.siteTrusted = true;
+              updateStar();
+              refreshList();
+            })
+            .catch(memFail);
           return;
         }
         // ── Site authorization: explicit revoke ──
@@ -2320,7 +2863,7 @@
           }
           state.collectView = { id: collectId, busy: true, result: null, error: '' };
           renderList();
-          act('collections.run', { id: collectId }).then(function (res) {
+          act('collections.run', { id: collectId, userInitiated: true }).then(function (res) {
             state.collectView = {
               id: collectId,
               busy: false,
@@ -2361,7 +2904,7 @@
             done: false,
           };
           renderList();
-          act('collections.run', { id: cv.id, values: goValues }).then(function (res) {
+          act('collections.run', { id: cv.id, values: goValues, userInitiated: true }).then(function (res) {
             state.collectView = {
               id: cv.id,
               busy: false,
@@ -2501,11 +3044,46 @@
 
       list.addEventListener('click', handleListClick);
 
+      // ── Memory banner: first-run choice / notice actions ──
+      memoryBanner.addEventListener('click', function (e) {
+        var t = e.target;
+        var undoBtn = t.closest ? t.closest('[data-notice-undo]') : null;
+        if (undoBtn) {
+          var undoId = undoBtn.getAttribute('data-notice-undo');
+          window.piSDK.request('notices.undo', { id: undoId }).then(function () {
+            state.notices = state.notices.filter(function (n) { return n.id !== undoId; });
+            renderMemoryBanner();
+            if (!omnibox.hidden) refreshList();
+          }).catch(function () {});
+          return;
+        }
+        var dismissBtn = t.closest ? t.closest('[data-notice-dismiss]') : null;
+        if (dismissBtn) {
+          var dId = dismissBtn.getAttribute('data-notice-dismiss');
+          window.piSDK.request('notices.dismiss', { id: dId }).catch(function () {});
+          state.notices = state.notices.filter(function (n) { return n.id !== dId; });
+          renderMemoryBanner();
+          return;
+        }
+        var openBtn = t.closest ? t.closest('[data-notice-open]') : null;
+        if (openBtn) {
+          var oId = openBtn.getAttribute('data-notice-open');
+          window.piSDK.request('notices.dismiss', { id: oId }).catch(function () {});
+          state.notices = state.notices.filter(function (n) { return n.id !== oId; });
+          renderMemoryBanner();
+          if (isRecordable(state.url)) {
+            state.toolsOpen = true;
+            openOmnibox();
+            refreshList();
+          }
+        }
+      });
+
       // ── Toolbar ──
       btnTools.addEventListener('click', function () {
-        if (!state.siteTrusted) return;
-        // Same dropdown as favorites/history, different content. Re-clicking
-        // the bolt (or clicking anywhere outside) folds it away.
+        // Available on every web page: site memory no longer depends on a
+        // bookmark. Re-clicking the button (or clicking outside) folds it.
+        if (!isRecordable(state.url)) return;
         if (state.toolsOpen && !omnibox.hidden) {
           closeOmnibox();
           return;
@@ -2534,28 +3112,15 @@
 
       btnStar.addEventListener('click', function () {
         if (!isRecordable(state.url)) return;
-        // Read the prior state BEFORE the request: the backend broadcasts
-        // `ui.urlChanged` with the new `favorited` as part of the same call, so
-        // by the time the answer arrives this panel has already been updated.
-        var was = state.favorited;
+        // Just a bookmark. It no longer opens anything or changes what the
+        // AI may remember on this site (that is the memory switch).
         window.piSDK.request('favorites.toggle', { url: state.url, title: state.title })
           .then(function (res) {
             if (res && typeof res.favorited === 'boolean') {
               state.favorited = res.favorited;
-              if (typeof res.siteTrusted === 'boolean') state.siteTrusted = res.siteTrusted;
               if (typeof res.siteFavoriteCount === 'number') state.siteFavoriteCount = res.siteFavoriteCount;
               updateStar();
-              if (!state.siteTrusted && state.toolsOpen) closeOmnibox();
-              // Starring is the consent that turns site memory on. Show where
-              // the first line gets written instead of making the user find it.
-              // Unstarring only needs the open list repainted: the notes stay.
-              if (res.favorited && !was) {
-                var wasOpen = !omnibox.hidden;
-                openOmnibox();
-                if (wasOpen) refreshList();
-              } else if (!omnibox.hidden) {
-                refreshList();
-              }
+              if (!omnibox.hidden && !state.toolsOpen) refreshList();
             }
           })
           .catch(function (e) { console.warn('favorites.toggle', e && e.message ? e.message : e); });
@@ -2604,7 +3169,11 @@
             return;
           }
           var value = input.value.trim();
-          if (value) act('nav.open', { url: value });
+          if (value) {
+            state.loading = true;
+            updateLoading();
+            act('nav.open', { url: value });
+          }
           closeOmnibox();
           input.blur();
         }
@@ -2684,8 +3253,28 @@
       // ── Backend pushes ──
       window.piSDK.onMessage(function (msg) {
         if (!msg || !msg.event || !msg.data) return;
+        // Events carry the target panel instance's tabId. A broadcast meant
+        // for another mounted panel (e.g. 全部网站) can also arrive on this
+        // port; applying its tabs/url would flip this pane between two states
+        // and make the native page flash. Ignore anything addressed elsewhere.
+        if (msg.tabId && window.piSDK.tabId && msg.tabId !== window.piSDK.tabId) return;
         if (msg.event === 'ui.urlChanged') {
           var nextUrl = String(msg.data.url || '');
+          var nextTitle = String(msg.data.title || '');
+          var nextFav = msg.data.favorited === true;
+          // Duplicate pushes during one navigation would re-run syncNewTab and
+          // re-report the slot bounds several times. Ignore a state we already show.
+          if (
+            nextUrl === state.url &&
+            nextTitle === state.title &&
+            nextFav === state.favorited &&
+            String(msg.data.site || '') === state.site &&
+            (msg.data.siteTrusted === true) === state.siteTrusted &&
+            (Number(msg.data.siteFavoriteCount) || 0) === state.siteFavoriteCount &&
+            (msg.data.private === true) === state.private
+          ) {
+            return;
+          }
           // A real navigation means the site changed: a half-typed memory for
           // the previous site must not follow the user to the next one.
           if (nextUrl !== state.url) {
@@ -2708,7 +3297,19 @@
           state.revokeConfirm = false;
           updateStar();
           syncNewTab();
+          renderMemoryBanner();
           if (!omnibox.hidden) refreshList();
+        } else if (msg.event === 'ui.loading') {
+          state.loading = msg.data.loading === true;
+          updateLoading();
+        } else if (msg.event === 'ui.findResult') {
+          if (state.findOpen) {
+            var total = Number(msg.data.matches) || 0;
+            var ordinal = Number(msg.data.activeMatchOrdinal) || 0;
+            findCount.textContent = total > 0 ? ordinal + '/' + total : '无结果';
+          }
+        } else if (msg.event === 'ui.shortcut') {
+          runShortcut(String(msg.data.action || ''));
         } else if (msg.event === 'ui.challenge') {
           // The host detected an anti-bot page natively (response headers /
           // title). Finishing the check is the user's step — this strip only
@@ -2724,6 +3325,12 @@
         } else if (msg.event === 'ui.imt') {
           renderImt(msg.data);
         } else if (msg.event === 'ui.tabs') {
+          var tabsKey =
+            JSON.stringify(msg.data.tabs || []) + '|' +
+            String(msg.data.activeTabId || '') + '|' +
+            String(msg.data.engineTabId || msg.data.activeTabId || '');
+          if (tabsKey === state.tabsKey) return;
+          state.tabsKey = tabsKey;
           state.tabs = msg.data.tabs || [];
           state.activeTabId = String(msg.data.activeTabId || '');
           state.engineTabId = String(msg.data.engineTabId || msg.data.activeTabId || '');
@@ -2748,6 +3355,13 @@
         } else if (msg.event === 'ui.collectionsChanged') {
           // Agent-side add/run/remove must show up here without a reload.
           if (!omnibox.hidden) refreshList();
+        } else if (msg.event === 'ui.notice') {
+          // A saved note or a newly learned quick action: show the banner
+          // with view/undo. Newest first; keep only a few.
+          state.notices = [msg.data].concat(
+            (state.notices || []).filter(function (n) { return n.id !== msg.data.id; }),
+          ).slice(0, 5);
+          renderMemoryBanner();
         } else if (msg.event === 'ui.settingsChanged') {
           state.private = msg.data.private === true;
           chkPrivate.checked = state.private;
@@ -2765,6 +3379,7 @@
         state.favorited = s.favorited === true;
         state.site = String(s.site || '');
         state.siteTrusted = s.siteTrusted === true;
+        state.notices = Array.isArray(s.notices) ? s.notices : [];
         state.siteFavoriteCount = Number(s.siteFavoriteCount) || 0;
         state.private = s.private === true;
         state.selPopup = s.selPopup !== false;
@@ -2780,6 +3395,7 @@
         chkPrivate.checked = state.private;
         chkSel.checked = state.selPopup;
         updateStar();
+        renderMemoryBanner();
         syncNewTab();
       }).catch(function () {});
     })();

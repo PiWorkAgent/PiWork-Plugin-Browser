@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>记忆中心</title>
+    <title>全部网站 · 网站经验</title>
     <style>
       :root {
         --bg: hsl(var(--background, 222 19% 7%));
@@ -58,6 +58,20 @@
       button.danger { color: var(--danger); }
       button:disabled { opacity: 0.5; cursor: default; }
       #search { flex: 1; max-width: 340px; }
+      #mem-bar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 14px;
+        border-bottom: 1px solid var(--border);
+        font-size: 11px;
+        color: var(--muted);
+        flex-wrap: wrap;
+      }
+      #mem-bar button.on { border-color: var(--ring); color: var(--fg); }
+      #mem-bar .spacer { flex: 1; }
+      #mem-bar #mem-bar-note { color: var(--muted); }
       main { flex: 1; min-height: 0; display: flex; }
       aside {
         flex: none;
@@ -153,15 +167,173 @@
       .wf-actions { display: flex; gap: 8px; margin-top: 10px; }
       .hint { color: var(--muted); font-size: 10.5px; margin: 4px 0 10px; }
       .chip { display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); margin-left: 4px; }
+
+      /* ── 全部网站 redesign ── */
+      header {
+        padding: 12px 18px;
+        gap: 12px;
+        background: var(--card);
+      }
+      header .brand { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      header h1 { font-size: 15px; font-weight: 650; letter-spacing: 0.01em; }
+      header .sub { font-size: 11px; color: var(--muted); }
+      #search {
+        flex: 1;
+        max-width: 360px;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 8px;
+        background: var(--bg);
+      }
+      #search:focus { outline: none; border-color: var(--ring); }
+      button {
+        border-radius: 7px;
+        padding: 5px 11px;
+        font-size: 11.5px;
+        transition: background 0.12s, border-color 0.12s, color 0.12s;
+      }
+      button.primary { background: var(--ring); border-color: transparent; color: #fff; font-weight: 500; }
+      button.primary:hover { filter: brightness(1.06); background: var(--ring); }
+      button.ghost { border-color: transparent; color: var(--muted); }
+      button.ghost:hover { color: var(--fg); }
+      #mem-bar {
+        padding: 10px 18px;
+        gap: 8px;
+        background: var(--card);
+        border-bottom: 1px solid var(--border);
+      }
+      #mem-bar .bar-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+      #mem-bar .bar-label { font-size: 11px; font-weight: 600; color: var(--fg); opacity: 0.8; white-space: nowrap; }
+      .segmented {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 8px;
+        background: hsl(var(--accent, 221 19% 17%) / 0.7);
+      }
+      .segmented button {
+        border: 0;
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+        background: transparent;
+        white-space: nowrap;
+      }
+      .segmented button:hover { color: var(--fg); }
+      .segmented button.on {
+        background: var(--bg);
+        color: var(--fg);
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+      }
+      .mode-desc { font-size: 11px; color: var(--muted); }
+      #mem-bar-note { font-size: 11px; color: var(--ring); }
+      #mem-bar #mem-export { flex: none; }
+      aside { width: 240px; padding: 8px 0 24px; background: hsl(var(--card, 222 15% 11%) / 0.45); }
+      .sec { padding: 12px 16px 4px; font-size: 10px; letter-spacing: 0.06em; }
+      .item {
+        padding: 8px 16px;
+        border-left: 2px solid transparent;
+        transition: background 0.12s, border-color 0.12s;
+      }
+      .item:hover { background: hsl(var(--accent, 221 19% 17%) / 0.55); }
+      .item.on { background: hsl(var(--accent, 221 19% 17%) / 0.85); border-left-color: var(--ring); }
+      .item .t { font-size: 12.5px; font-weight: 500; }
+      .item .s { font-size: 10.5px; margin-top: 1px; }
+      #detail { padding: 18px 22px 48px; }
+      .detail-head { align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+      .detail-head h2 { font-size: 17px; font-weight: 650; }
+      .detail-head .badge {
+        display: inline-flex;
+        align-items: center;
+        height: 19px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        font-size: 10px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .detail-sub { font-size: 11.5px; margin-bottom: 12px; }
+      .group { margin: 18px 0 6px; font-size: 11px; font-weight: 600; color: var(--fg); opacity: 0.72; }
+      .group.warn { color: var(--danger); opacity: 1; }
+      .row {
+        align-items: flex-start;
+        gap: 10px;
+        padding: 9px 10px;
+        border-bottom: 1px solid hsl(var(--border, 218 14% 20%) / 0.4);
+        border-radius: 8px;
+      }
+      .row:hover { background: hsl(var(--accent, 221 19% 17%) / 0.35); }
+      .row .text { font-size: 13px; line-height: 1.45; }
+      .row .meta { font-size: 11px; margin-top: 2px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+      .row .acts { gap: 3px; padding-top: 1px; }
+      .row .acts button {
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        border-radius: 6px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .row .acts button:hover { background: var(--accent); color: var(--fg); }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 17px;
+        padding: 0 6px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        font-size: 9.5px;
+        font-weight: 500;
+        line-height: 1;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .tag.ai { color: var(--ring); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); background: hsl(var(--ring, 218 100% 65%) / 0.08); }
+      .tag.user { color: var(--fg); opacity: 0.8; }
+      .tag.bad { color: var(--danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.35); background: hsl(var(--destructive, 0 70% 62%) / 0.08); }
+      .tag.muted { opacity: 0.8; }
+      .add { margin: 12px 0 6px; }
+      .add input { height: 34px; padding: 0 10px; border-radius: 8px; }
+      .add button { height: 34px; padding: 0 16px; }
+      .run {
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: hsl(var(--accent, 221 19% 17%) / 0.3);
+        border: 1px solid hsl(var(--border, 218 14% 20%) / 0.7);
+      }
+      .run .where { font-size: 12px; font-weight: 500; }
+      .run .meta { font-size: 10.5px; margin-top: 2px; }
+      .hint { font-size: 10.5px; line-height: 1.5; margin: 4px 0 8px; }
+      .editbox input { height: 30px; border-radius: 6px; }
+      .wf-step input, .wf-editor input { border-radius: 6px; }
     </style>
   </head>
   <body>
     <header>
-      <h1>记忆中心</h1>
-      <input id="search" type="search" placeholder="搜索站点、记忆或工作流…" autocomplete="off" spellcheck="false" />
+      <div class="brand">
+        <h1>全部网站</h1>
+        <span class="sub">AI 在浏览器里记住的事、快捷操作和高级规则</span>
+      </div>
       <div class="spacer"></div>
-      <button id="refresh">刷新</button>
+      <input id="search" type="search" placeholder="搜索网站、记忆或快捷操作…" autocomplete="off" spellcheck="false" />
+      <button id="refresh" type="button" class="ghost">刷新</button>
     </header>
+    <div id="mem-bar">
+      <div class="bar-main">
+        <span class="bar-label">规则</span>
+        <span class="mode-desc">收藏的网站：AI 操作成功后会自动记住有用的事实和操作；没收藏的网站：每次像第一次来，不读不写也不做采集。</span>
+        <span id="mem-bar-note"></span>
+      </div>
+      <span class="spacer"></span>
+      <button id="mem-export" type="button" class="ghost" title="把所有网站的记忆和快捷操作复制为 JSON">导出</button>
+    </div>
     <main>
       <aside id="side"></aside>
       <section id="detail"></section>
@@ -229,8 +401,8 @@
         function noteGroups(site) {
           return {
             suspect: site.notes.filter(function (n) { return !!n.suspect; }),
-            pending: site.notes.filter(function (n) { return !n.suspect && n.verified === false; }),
-            confirmed: site.notes.filter(function (n) { return !n.suspect && n.verified !== false; }),
+            pending: [],
+            confirmed: site.notes.filter(function (n) { return !n.suspect; }),
           };
         }
 
@@ -257,29 +429,36 @@
             return;
           }
           var html = '';
-          var sites = state.overview.sites.filter(siteMatches);
-          html += '<div class="sec">网站 · ' + sites.length + '</div>';
-          if (!sites.length) html += '<div class="empty">没有匹配的网站</div>';
+          var sites = state.overview.sites
+            .filter(function (s) {
+              return (s.notes && s.notes.length) || (s.recipes && s.recipes.length) ||
+                (s.collections && s.collections.length) || (s.runs && s.runs.length);
+            })
+            .filter(siteMatches);
+          html += '<div class="sec">有记录的网站 · ' + sites.length + '</div>';
+          if (!sites.length) html += '<div class="empty">还没有记录——收藏网站并在上面让 AI 做事后，会自动出现在这里</div>';
           for (var i = 0; i < sites.length; i++) {
             var s = sites[i];
             var groups = noteGroups(s);
             var bits = [];
+            if (s.siteEnabled === false) bits.push('未收藏 · 暂不生效');
             if (s.notes.length) bits.push(s.notes.length + ' 条记忆');
-            if (groups.suspect.length) bits.push(groups.suspect.length + ' 可疑');
-            if (groups.pending.length) bits.push(groups.pending.length + ' 待确认');
+            if (s.recipes && s.recipes.length) bits.push(s.recipes.length + ' 个快捷操作');
+            if (s.collections && s.collections.length) bits.push(s.collections.length + ' 个快捷读取');
+            if (groups.suspect.length) bits.push(groups.suspect.length + ' 条已暂停');
             var fails = s.runs.filter(function (r) { return !r.ok; }).length;
             if (fails) bits.push(fails + ' 次失败');
-            if (!s.favorited) bits.push('未收藏');
+            else if (s.runs && s.runs.length && !bits.length) bits.push('有运行记录');
             var on = state.sel && state.sel.kind === 'site' && state.sel.origin === s.origin;
             html +=
-              '<button class="item' + (on ? ' on' : '') + (s.favorited ? '' : ' dim') + '" data-site="' + esc(s.origin) + '">' +
+              '<button class="item' + (on ? ' on' : '') + (s.siteEnabled === false ? ' dim' : '') + '" data-site="' + esc(s.origin) + '">' +
                 '<span class="t">' + esc(s.site || s.origin) + '</span>' +
                 '<span class="s">' + (bits.length ? esc(bits.join(' · ')) : '还没有内容') + '</span>' +
               '</button>';
           }
           var wfs = state.overview.workflows.filter(workflowMatches);
-          html += '<div class="sec">工作流 · ' + wfs.length + '</div>';
-          if (!wfs.length) html += '<div class="empty">没有匹配的工作流</div>';
+          html += '<div class="sec">跨站流程（高级）· ' + wfs.length + '</div>';
+          if (!wfs.length) html += '<div class="empty">没有匹配的跨站流程</div>';
           for (var j = 0; j < wfs.length; j++) {
             var w = wfs[j];
             var onw = state.sel && state.sel.kind === 'workflow' && state.sel.id === w.id;
@@ -290,7 +469,7 @@
                   (w.lastError ? ' · 上次失败' : '') + '</span>' +
               '</button>';
           }
-          html += '<button class="item" data-new-wf="1" style="color:hsl(var(--ring, 218 100% 65%))"><span class="t">＋ 新建工作流</span></button>';
+          html += '<button class="item" data-new-wf="1" style="color:hsl(var(--ring, 218 100% 65%))"><span class="t">＋ 新建跨站流程</span></button>';
           side.innerHTML = html;
         }
 
@@ -317,10 +496,11 @@
               '<button class="edit-save primary">保存</button><button class="edit-cancel">取消</button></div>';
           }
           var meta = kind === 'suspect'
-            ? 'AI 报告：' + esc(n.suspect.reason)
-            : kind === 'pending'
-              ? 'AI 观察 · 未确认'
-              : (n.by === 'agent' ? 'AI 记的' : '你记的') + (n.enabled === false ? ' · 已停用' : '');
+            ? '<span class="tag bad">页面和它不符</span> AI 报告：' + esc(n.suspect.reason)
+            : (kind === 'pending'
+                ? '<span class="tag ai">AI 观察</span>'
+                : '<span class="tag ' + (n.by === 'agent' ? 'ai' : 'user') + '">' + (n.by === 'agent' ? 'AI 记的' : '你记的') + '</span>' +
+                  (n.enabled === false ? ' <span class="tag muted">已停用</span>' : ''));
           var hist = '';
           if (state.historyNoteId === n.id) {
             var revs = (n.revisions || []).slice().reverse();
@@ -344,45 +524,61 @@
           var html = '';
           html += '<div class="detail-head"><h2>' + esc(site.site || site.origin) + '</h2>' +
             '<span class="badge">' + esc(site.origin) + '</span>' +
-            (site.favorited ? '<span class="badge">已收藏</span>' : '<span class="badge">未收藏（不会注入）</span>') +
+            (site.siteEnabled === false
+              ? '<span class="badge">未收藏 · 暂不生效</span>'
+              : '<span class="badge">已收藏 · 自动记忆开启</span>') +
             '</div>';
-          html += '<div class="detail-sub">AI 打开本站时会先看到下面的记忆，并知道这是记忆、不是实时页面。</div>';
+          html += '<div class="detail-sub">' +
+            (site.siteEnabled === false
+              ? '这个网站还没收藏：AI 不会读取或继续记录它的记忆；重新收藏后恢复。'
+              : 'AI 打开本站时会先带上与当前页面最相关的几条记忆；这是记忆，不是页面实时状态。') +
+            '</div>';
           if (state.error) html += '<div class="banner">' + esc(state.error) + '</div>';
 
           if (groups.suspect.length) {
-            html += '<div class="group warn">可疑 · ' + groups.suspect.length + ' · 已暂停提供</div>';
+            html += '<div class="group warn">已暂停 · ' + groups.suspect.length + ' · 页面和它不符，等你核对</div>';
             for (var i = 0; i < groups.suspect.length; i++) html += noteRow(groups.suspect[i], 'suspect');
           }
-          if (groups.pending.length) {
-            html += '<div class="group">待确认 · ' + groups.pending.length + ' · AI 观察</div>';
-            for (var j = 0; j < groups.pending.length; j++) html += noteRow(groups.pending[j], 'pending');
-          }
           if (groups.confirmed.length) {
-            html += '<div class="group">已确认 · ' + groups.confirmed.length + '</div>';
+            html += '<div class="group">这个网站的记忆 · ' + groups.confirmed.length + '</div>';
             for (var k = 0; k < groups.confirmed.length; k++) html += noteRow(groups.confirmed[k], 'confirmed');
           }
-          if (!site.notes.length) html += '<div class="empty">还没有记忆。写一句这个站是干什么的、入口在哪。</div>';
-          html += '<div class="add"><input id="note-draft" placeholder="这个站是干什么的？例如：公司电商后台，常导出订单" value="' +
-            esc(state.noteDraft) + '"><button id="note-add" class="primary">记住</button></div>';
+          if (!site.notes.length) html += '<div class="empty">还没有记忆。AI 在保存的网站操作成功后会自动记下有用的事实。</div>';
+
+          var recs = site.recipes || [];
+          if (recs.length) {
+            html += '<div class="group">⚡ 快捷操作 · ' + recs.length + '</div>';
+            html += '<div class="hint">同一个操作在本站成功做完两次会存成快捷操作；在浏览器面板的「本站」里可以 ▶ 运行或编辑，这里可以删除。</div>';
+            for (var ri = 0; ri < recs.length; ri++) {
+              var rec = recs[ri];
+              var recState = rec.failures >= 2 ? ' · 已过时' : '';
+              var recBroke = rec.lastError ? ' · 上次第 ' + rec.lastError.step + ' 步失败' : '';
+              html += '<div class="row">' +
+                '<div class="main"><div class="text">' + esc(rec.name) + '</div>' +
+                '<div class="meta">' + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' + esc(recBroke + recState) + '</div></div>' +
+                '<div class="acts"><button data-recipe-del="' + esc(rec.id) + '" title="删除这个快捷操作">✕</button></div></div>';
+            }
+          }
 
           var cols = site.collections || [];
           if (cols.length) {
-            html += '<div class="group">🧲 采集配方 · ' + cols.length + '</div>';
-            html += '<div class="hint">一键运行在浏览器面板的地址栏下拉里（不调用模型）；这里可以查看和删除。</div>';
+            html += '<div class="group">🧲 快捷读取（高级）· ' + cols.length + '</div>';
+            html += '<div class="hint">在浏览器面板「本站」→ 高级里一键运行（真实打开页面，只返回字段，不调用模型）；这里可以查看和删除。</div>';
             for (var ci = 0; ci < cols.length; ci++) {
               var col = cols[ci];
               var keys = col.list.fields.map(function (f) { return f.key; }).join('/');
               var dkeys = col.detail ? ' · 进 ' + col.detail.count + ' 条取 ' + col.detail.fields.map(function (f) { return f.key; }).join('/') : '';
-              var state2 = col.failures >= 2 ? ' · 已失效' : col.lastError ? ' · 上次失败' : '';
+              var state2 = col.failures >= 2 ? ' · 已过时' : col.lastError ? ' · 上次失败' : '';
               html += '<div class="row">' +
                 '<div class="main"><div class="text">' + esc(col.name) + '</div>' +
                 '<div class="meta">列表取 ' + esc(keys) + esc(dkeys) + ' · 用过 ' + col.uses + ' 次' + state2 + '</div></div>' +
-                '<div class="acts"><button data-collect-del="' + esc(col.id) + '" title="删除这条采集配方">✕</button></div></div>';
+                '<div class="acts"><button data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">✕</button></div></div>';
             }
           }
 
-          var fails = site.runs.filter(function (r) { return !r.ok; }).slice(0, 5);          if (fails.length) {
-            html += '<div class="group warn">最近的失败 · ' + fails.length + '</div>';
+          var fails = site.runs.filter(function (r) { return !r.ok; }).slice(0, 5);
+          if (fails.length) {
+            html += '<div class="group warn">最近失败的操作 · ' + fails.length + '</div>';
             for (var f = 0; f < fails.length; f++) {
               var run = fails[f];
               var used = (run.injected || []).map(function (id) {
@@ -391,19 +587,12 @@
               }).slice(0, 2).join('、');
               html += '<div class="run">' +
                 '<div class="where">第 ' + run.failedStep + ' 步失败：' + esc(run.error || '（没有记录原因）') + '</div>' +
-                '<div class="meta">' + esc(whenLabel(run.at)) + (run.recipeName ? ' · 配方「' + esc(run.recipeName) + '」' : ' · 临时操作') + '</div>' +
+                '<div class="meta">' + esc(whenLabel(run.at)) + (run.recipeName ? ' · 快捷操作「' + esc(run.recipeName) + '」' : ' · 临时操作') + '</div>' +
                 '<div class="meta">' + (used ? '当时带着记忆：' + esc(used) : '当时没有注入记忆') + '</div>' +
                 '</div>';
             }
           }
           detail.innerHTML = html;
-          var draft = document.getElementById('note-draft');
-          if (draft) {
-            draft.addEventListener('input', function () { state.noteDraft = draft.value; });
-            draft.addEventListener('keydown', function (e) {
-              if (e.key === 'Enter') { e.preventDefault(); addNote(); }
-            });
-          }
         }
 
         function addNote() {
@@ -434,7 +623,7 @@
             return;
           }
           if (state.wfDraft && state.wfDraft.id === wf.id) {
-            html += '<div class="detail-head"><h2>编辑工作流</h2></div>';
+            html += '<div class="detail-head"><h2>编辑跨站流程</h2></div>';
             if (state.error) html += '<div class="banner">' + esc(state.error) + '</div>';
             html += '<div class="wf-editor"><input class="name" id="wf-name" type="text" value="' + esc(state.wfDraft.name) + '" placeholder="名字，例如：每周订单同步">';
             for (var i = 0; i < state.wfDraft.steps.length; i++) {
@@ -469,7 +658,7 @@
                 (s.recipe ? ' · 配方「' + esc(s.recipe) + '」' : '') +
               '</div></div></div>';
           }
-          html += '<div class="hint">工作流只是清单：agent 仍按正常工具逐步操作，登录、验证码和确认框仍由你完成。</div>';
+          html += '<div class="hint">跨站流程只是清单：agent 仍按正常工具逐步操作，登录、验证码和确认框仍由你完成。</div>';
           html += '<div class="wf-actions">' +
             '<button id="wf-edit">编辑</button>' +
             '<button id="wf-history">修订历史</button>' +
@@ -480,7 +669,7 @@
         function renderNewWorkflow() {
           if (!state.wfDraft) state.wfDraft = { name: '', steps: [{ text: '', site: '', recipe: '' }] };
           var d = state.wfDraft;
-          var html = '<div class="detail-head"><h2>新建工作流</h2></div>';
+          var html = '<div class="detail-head"><h2>新建跨站流程</h2></div>';
           html += '<div class="detail-sub">把固定套路写成一串步骤，注明在哪一步、用哪个网站的配方。</div>';
           if (state.error) html += '<div class="banner">' + esc(state.error) + '</div>';
           html += '<input class="name" id="wf-name" type="text" value="' + esc(d.name) + '" placeholder="名字，例如：每周订单同步">';
@@ -541,7 +730,7 @@
           if (wf) { renderWorkflow(wf); return; }
           var site = selectedSite();
           if (site) { renderSite(site); return; }
-          detail.innerHTML = '<div class="empty">左边选一个网站或工作流</div>';
+          detail.innerHTML = '<div class="empty">左边选一个网站或跨站流程</div>';
         }
 
         function render() {
@@ -611,6 +800,11 @@
           var btn;
 
           // ── notes ──
+          if ((btn = t.closest ? t.closest('[data-recipe-del]') : null)) {
+            req('recipes.delete', { id: btn.getAttribute('data-recipe-del') })
+              .then(refresh).catch(fail);
+            return;
+          }
           if ((btn = t.closest ? t.closest('[data-collect-del]') : null)) {
             req('collections.remove', { id: btn.getAttribute('data-collect-del') })
               .then(refresh).catch(fail);
@@ -679,10 +873,6 @@
             state.editingNoteId = '';
             state.noteEditDraft = '';
             render();
-            return;
-          }
-          if ((btn = t.closest ? t.closest('#note-add') : null)) {
-            addNote();
             return;
           }
 
@@ -772,6 +962,30 @@
           else if (el.classList.contains('recipe')) step.recipe = el.value;
         });
 
+        var memBar = document.getElementById('mem-bar');
+        function exportExperience() {
+          req('sites.export').then(function (r) {
+            var text = (r && r.json) || '';
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            var ok = false;
+            try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+            document.body.removeChild(ta);
+            if (!ok && navigator.clipboard) {
+              try { navigator.clipboard.writeText(text); ok = true; } catch (err) { /* ignore */ }
+            }
+            var note = document.getElementById('mem-bar-note');
+            if (note) note.textContent = ok ? '已复制到剪贴板' : '复制失败，可稍后重试';
+          }).catch(fail);
+        }
+        memBar.addEventListener('click', function (e) {
+          if (e.target.closest && e.target.closest('#mem-export')) exportExperience();
+        });
+
         search.addEventListener('input', function () {
           state.query = search.value;
           render();
@@ -783,11 +997,15 @@
 
         window.piSDK.onMessage(function (msg) {
           if (!msg || !msg.event) return;
+          if (msg.tabId && window.piSDK.tabId && msg.tabId !== window.piSDK.tabId) return;
           if (
             msg.event === 'ui.siteMemoryChanged' ||
             msg.event === 'ui.siteRunsChanged' ||
             msg.event === 'ui.workflowsChanged' ||
-            msg.event === 'ui.favoritesChanged'
+            msg.event === 'ui.favoritesChanged' ||
+            msg.event === 'ui.settingsChanged' ||
+            msg.event === 'ui.recipesChanged' ||
+            msg.event === 'ui.collectionsChanged'
           ) {
             scheduleRefresh();
           }
