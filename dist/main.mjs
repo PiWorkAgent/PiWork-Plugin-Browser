@@ -4207,9 +4207,15 @@ function workflowById(id) {
 }
 __name(workflowById, "workflowById");
 function pushWorkflowRevision(workflow, by) {
+  const lastAt = workflow.revisions?.[workflow.revisions.length - 1]?.at ?? 0;
   workflow.revisions = [
     ...workflow.revisions ?? [],
-    { at: Date.now(), by, name: workflow.name, steps: workflow.steps.map((s) => ({ ...s })) }
+    {
+      at: Math.max(Date.now(), lastAt + 1),
+      by,
+      name: workflow.name,
+      steps: workflow.steps.map((s) => ({ ...s }))
+    }
   ].slice(-WORKFLOW_REVISIONS_MAX);
 }
 __name(pushWorkflowRevision, "pushWorkflowRevision");
@@ -4269,9 +4275,12 @@ async function restoreWorkflow(ctx, id, at) {
   if (!workflow) throw new Error("\u6CA1\u6709\u627E\u5230\u8FD9\u4E2A\u5DE5\u4F5C\u6D41");
   const revision = (workflow.revisions ?? []).find((r) => r.at === at);
   if (!revision) throw new Error("\u6CA1\u6709\u627E\u5230\u8FD9\u6761\u5386\u53F2\u8BB0\u5F55");
+  if (!revision.name || revision.steps.length === 0) {
+    throw new Error("\u8FD9\u6761\u5386\u53F2\u8BB0\u5F55\u4E0D\u5B8C\u6574\uFF0C\u65E0\u6CD5\u6062\u590D");
+  }
   pushWorkflowRevision(workflow, "user");
   workflow.name = revision.name;
-  workflow.steps = revision.steps;
+  workflow.steps = revision.steps.map((s) => ({ ...s }));
   workflow.updatedAt = Date.now();
   await save(ctx, WORKFLOWS_KEY, workflows, "workflows");
   broadcast(ctx, "ui.workflowsChanged", { id: workflow.id });

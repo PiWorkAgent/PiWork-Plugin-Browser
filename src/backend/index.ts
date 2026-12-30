@@ -2183,9 +2183,17 @@ function workflowById(id: string): Workflow | undefined {
 }
 
 function pushWorkflowRevision(workflow: Workflow, by: 'user' | 'agent'): void {
+  // Monotonic: two edits in the same millisecond must still be two rows the
+  // panel can tell apart (restore matches by `at`).
+  const lastAt = workflow.revisions?.[workflow.revisions.length - 1]?.at ?? 0;
   workflow.revisions = [
     ...(workflow.revisions ?? []),
-    { at: Date.now(), by, name: workflow.name, steps: workflow.steps.map((s) => ({ ...s })) },
+    {
+      at: Math.max(Date.now(), lastAt + 1),
+      by,
+      name: workflow.name,
+      steps: workflow.steps.map((s) => ({ ...s })),
+    },
   ].slice(-WORKFLOW_REVISIONS_MAX);
 }
 
@@ -2256,9 +2264,12 @@ async function restoreWorkflow(ctx: PluginContext, id: string, at: number): Prom
   if (!workflow) throw new Error('没有找到这个工作流');
   const revision = (workflow.revisions ?? []).find((r) => r.at === at);
   if (!revision) throw new Error('没有找到这条历史记录');
+  if (!revision.name || revision.steps.length === 0) {
+    throw new Error('这条历史记录不完整，无法恢复');
+  }
   pushWorkflowRevision(workflow, 'user');
   workflow.name = revision.name;
-  workflow.steps = revision.steps;
+  workflow.steps = revision.steps.map((s) => ({ ...s }));
   workflow.updatedAt = Date.now();
   await save(ctx, WORKFLOWS_KEY, workflows, 'workflows');
   broadcast(ctx, 'ui.workflowsChanged', { id: workflow.id });
