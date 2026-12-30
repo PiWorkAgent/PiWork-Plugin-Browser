@@ -1880,5 +1880,95 @@ check(
   JSON.stringify(restartEvents.filter((m) => m.kind === 'event')),
 );
 
+
+// ── Direct URL mount (a chat link click) ──
+// Opening a link mounts the browser panel with `{ url }`. The engine tab must
+// be created already loading that URL — creating an about:blank tab and
+// navigating after the panel pushed its state flashed the favorites page (or a
+// blank pane) for the whole load. The panel must also be told the URL and the
+// engine handle immediately, and state.get must report that URL while the
+// fresh navigation has not committed yet (getUrl is still about:blank).
+const directBeforeCalls = calls.length;
+panelSent.length = 0;
+currentUrl = 'about:blank';
+currentTitle = '';
+panelListener?.({
+  data: {
+    kind: 'event',
+    panelId: 'browser',
+    tabId: 'dhost1',
+    sessionId: 'direct-session',
+    event: 'panel.mounted',
+    data: {
+      tabId: 'dhost1',
+      sessionId: 'direct-session',
+      params: { url: 'https://direct.example/page' },
+    },
+  },
+});
+await new Promise((r) => setTimeout(r, 80));
+const directCalls = calls.slice(directBeforeCalls);
+const directEngineId = smokeTab.id;
+check(
+  'panel.mounted with a url creates the engine already loading it',
+  directCalls.some(
+    (c) => c.method === 'browser.newTab' && c.params?.url === 'https://direct.example/page',
+  ) && !directCalls.some((c) => c.method === 'browser.openUrl'),
+  JSON.stringify(directCalls.map((c) => [c.method, c.params])),
+);
+check(
+  'panel.mounted with a url pushes the url and engine to the panel up front',
+  panelSent.some(
+    (m) =>
+      m.kind === 'event' && m.event === 'ui.urlChanged' && m.data?.url === 'https://direct.example/page',
+  ) &&
+    panelSent.some(
+      (m) =>
+        m.kind === 'event' && m.event === 'ui.tabs' && m.data?.engineTabId === directEngineId,
+    ),
+  JSON.stringify(panelSent),
+);
+panelListener?.({
+  data: { kind: 'request', id: 'dt1', panelId: 'browser', tabId: 'dhost1', method: 'state.get', params: {} },
+});
+const directState = await new Promise((resolve) => {
+  const timer = setInterval(() => {
+    const hit = panelSent.find((m) => m.kind === 'response' && m.id === 'dt1');
+    if (hit) { clearInterval(timer); resolve(hit); }
+  }, 5);
+  setTimeout(() => { clearInterval(timer); resolve(null); }, 2000);
+});
+check(
+  'state.get reports the requested url while the fresh engine tab is still loading',
+  directState?.ok === true &&
+    directState?.result?.url === 'https://direct.example/page' &&
+    directState?.result?.engineTabId === directEngineId,
+  JSON.stringify(directState),
+);
+
+// A follow-up mount report without params re-pulls the host tab list, whose
+// getURL() is still about:blank while loading. That sync must not wipe the URL
+// the mirror already has — or the panel drops back to the favorites page.
+panelSent.length = 0;
+panelListener?.({
+  data: {
+    kind: 'event',
+    panelId: 'browser',
+    tabId: 'dhost1',
+    sessionId: 'direct-session',
+    event: 'panel.mounted',
+    data: { tabId: 'dhost1', sessionId: 'direct-session' },
+  },
+});
+await new Promise((r) => setTimeout(r, 80));
+check(
+  'a re-sync from a blank host tabList keeps the loading url in the mirror',
+  panelSent.some(
+    (m) =>
+      m.kind === 'event' && m.event === 'ui.urlChanged' && m.data?.url === 'https://direct.example/page',
+  ),
+  JSON.stringify(panelSent),
+);
+
 console.log(`\n${failures === 0 ? '✓ all checks passed' : `✗ ${failures} check(s) failed`}`);
 process.exit(failures ? 1 : 0);

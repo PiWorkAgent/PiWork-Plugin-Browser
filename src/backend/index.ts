@@ -1258,7 +1258,26 @@ async function syncBucketFor(ctx: PluginContext, key: string): Promise<void> {
   try {
     const tabs = await ctx.call<MirrorTab[]>('browser.tabList', { sessionId: key });
     const b = bucketFor(key);
-    b.tabs = Array.isArray(tabs) ? tabs : [];
+    const previous = new Map(b.tabs.map((t) => [t.id, t]));
+    b.tabs = (Array.isArray(tabs) ? tabs : []).map((t) => {
+      const old = previous.get(t.id);
+      if (!old) return t;
+      // getURL() is empty (or about:blank) until a navigation commits. Keep a
+      // URL this mirror already knows — a tab created directly onto a page is
+      // still loading it — so a re-sync (a remount report, a session switch)
+      // does not drop it back to the favorites page mid-load.
+      const hostUrl = String(t.url ?? '');
+      const hostBlank = !hostUrl || /^about:blank/i.test(hostUrl);
+      const oldUrl = String(old.url ?? '');
+      const keepOldUrl = hostBlank && !!oldUrl && !/^about:blank/i.test(oldUrl);
+      const hostTitle = String(t.title ?? '');
+      const hostTitleBlank = !hostTitle || /^about:blank/i.test(hostTitle);
+      return {
+        ...t,
+        url: keepOldUrl ? oldUrl : hostUrl,
+        title: hostTitleBlank && old.title ? old.title : hostTitle,
+      };
+    });
     const focused = b.tabs.find((t) => t.focused === true);
     if (focused && !focused.evicted) b.activeTabId = focused.id;
     else if (!b.tabs.some((t) => t.id === b.activeTabId && !t.evicted)) {
@@ -4092,6 +4111,14 @@ plugin({
     syncPoll(ctx);
     const key = bucketKey(sessionId);
     const p = (params ?? {}) as { engineTabId?: string; url?: string };
+    let mountUrl = '';
+    if (p.url) {
+      try {
+        mountUrl = normalizeUrl(p.url);
+      } catch {
+        mountUrl = '';
+      }
+    }
     // A page mount knows its engine; pulling the session's whole tab list
     // here would REPLACE the mirror and could drop that engine's row (the
     // host list and the plugin's bucket do not have to enumerate the same
@@ -4109,6 +4136,10 @@ plugin({
     // failing, so it cannot tell a dead handle from an empty tab. A fresh
     // engine tab is created and `p.url` reloads the page below.
     let engineRecreated = false;
+    // True when the fresh engine tab was created already loading `mountUrl`
+    // (the host's newTab takes a URL) — no follow-up openUrl, so no
+    // about:blank document and no second navigation.
+    let startedWithUrl = false;
     if (engineId) {
       try {
         await ctx.call('browser.activateTab', { sessionId: key, tabId: engineId });
@@ -4120,9 +4151,16 @@ plugin({
       }
     }
     if (!engineId) {
-      const created = await ctx.call<{ tabId?: string }>('browser.newTab', { sessionId: key });
+      const created = await ctx.call<{ tabId?: string; url?: string }>('browser.newTab', {
+        sessionId: key,
+        ...(mountUrl ? { url: mountUrl } : {}),
+      });
       engineId = String(created?.tabId ?? '');
       engineRecreated = true;
+      const started = String(created?.url ?? '');
+      // Older hosts ignore the URL field and report about:blank — those still
+      // take the openDisplayUrl path below.
+      startedWithUrl = !!mountUrl && !!started && !/^about:blank/i.test(started);
     } else if (!rowOfEngine(engineId)?.url) {
       // The engine tab outlived a backend restart, but this process's mirror
       // is empty. Pull the session list once so the restored tab keeps its
@@ -4139,16 +4177,28 @@ plugin({
       const owner = hostOfEngine(engineId);
       if (owner && owner !== hostTabId) {
         const sourceUrl = String(p.url ?? rowOfEngine(engineId)?.url ?? '');
-        const created = await ctx.call<{ tabId?: string }>('browser.newTab', { sessionId: key });
+        let cloneUrl = '';
+        try {
+          cloneUrl = sourceUrl ? normalizeUrl(sourceUrl) : '';
+        } catch {
+          cloneUrl = '';
+        }
+        const created = await ctx.call<{ tabId?: string; url?: string }>('browser.newTab', {
+          sessionId: key,
+          ...(cloneUrl ? { url: cloneUrl } : {}),
+        });
         const cloneId = String(created?.tabId ?? '');
         if (cloneId) {
           engineId = cloneId;
+          const cloneStarted = String(created?.url ?? '');
+          const cloneLoaded =
+            !!cloneUrl && !!cloneStarted && !/^about:blank/i.test(cloneStarted);
           if (!b.tabs.some((t) => t.id === cloneId)) {
-            b.tabs.push({ id: cloneId, url: '', title: '' });
+            b.tabs.push({ id: cloneId, url: cloneLoaded ? cloneUrl : '', title: '' });
           }
-          if (sourceUrl) {
+          if (cloneUrl && !cloneLoaded) {
             try {
-              const result = await openDisplayUrl(ctx, normalizeUrl(sourceUrl), cloneId);
+              const result = await openDisplayUrl(ctx, cloneUrl, cloneId);
               const row = b.tabs.find((t) => t.id === cloneId);
               if (row) {
                 if (result?.url) row.url = result.url;
@@ -4173,8 +4223,11 @@ plugin({
           bucket.tabs = bucket.tabs.filter((t) => t.id !== previousEngine);
         }
       }
-      if (!b.tabs.some((t) => t.id === engineId)) {
-        b.tabs.push({ id: engineId, url: '', title: '' });
+      const engineRow = b.tabs.find((t) => t.id === engineId);
+      if (!engineRow) {
+        b.tabs.push({ id: engineId, url: startedWithUrl ? mountUrl : '', title: '' });
+      } else if (startedWithUrl && !engineRow.url) {
+        engineRow.url = mountUrl;
       }
       b.activeTabId = engineId;
       bindHostTab(hostTabId, engineId, sessionId);
@@ -4197,7 +4250,12 @@ plugin({
       // mount report) must not yank it back to the URL captured earlier —
       // the engine is the authority on where the tab is now, and reloading
       // would lose the user's navigation.
-      if (p.url && engineRecreated) {
+      //
+      // A fresh engine tab created with `mountUrl` is already loading it, so
+      // there is nothing to await: the state push below runs immediately and
+      // the panel paints the URL bar plus the loading page on its first frame
+      // (instead of waiting for did-finish-load on the favorites page).
+      if (p.url && engineRecreated && !startedWithUrl) {
         loadedHosts.add(hostTabId);
         try {
           const result = await openDisplayUrl(ctx, normalizeUrl(p.url), engineId);
@@ -4534,13 +4592,26 @@ plugin({
           'browser.getUrl',
           stateTab ? { tabId: stateTab } : {},
         );
-        if (state?.url) lastUrl = state.url;
         const b = bucketFor(key);
-        const stateSite = siteOf(state?.url ?? '');
+        const row = rowOfEngine(hostEngine || stateTab || '');
+        const engineUrl = String(state?.url ?? '');
+        // getUrl is empty (or about:blank) until a freshly started navigation
+        // commits. Fall back to the mirror row's requested URL so a panel
+        // opened straight onto a page paints its address bar and engine view
+        // on the first frame instead of flashing the favorites page.
+        const url =
+          engineUrl && !/^about:blank/i.test(engineUrl) ? engineUrl : String(row?.url ?? '');
+        const engineTitle = String(state?.title ?? '');
+        const title =
+          engineTitle && !/^about:blank/i.test(engineTitle)
+            ? engineTitle
+            : String(row?.title ?? '');
+        if (url) lastUrl = url;
+        const stateSite = siteOf(url);
         return {
-          url: state?.url ?? '',
-          title: state?.title ?? '',
-          favorited: isFavorite(state?.url ?? ''),
+          url,
+          title,
+          favorited: isFavorite(url),
           site: stateSite,
           siteTrusted: siteEnabled(stateSite),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === stateSite).length,
