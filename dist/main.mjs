@@ -1237,91 +1237,6 @@ __name(plugin, "plugin");
 // src/backend/index.ts
 var import_tldts = __toESM(require_cjs(), 1);
 
-// src/backend/presets.json
-var presets_default = [
-  {
-    id: "preset:github-trending",
-    name: "GitHub \u4ECA\u65E5\u8D8B\u52BF",
-    url: "https://github.com/trending?since=daily",
-    list: {
-      scope: "article.Box-row",
-      fields: [
-        { key: "name", selector: "h2 a" },
-        { key: "link", selector: "h2 a", attr: "href" },
-        { key: "desc", selector: "p" },
-        { key: "stars", selector: "a[href$='/stargazers']" }
-      ],
-      limit: 10
-    }
-  },
-  {
-    id: "preset:producthunt-search",
-    name: "Product Hunt \u641C\u7D22",
-    url: "https://www.producthunt.com/search/launches?q={{\u5173\u952E\u8BCD}}",
-    list: {
-      scope: 'button[data-test^="spotlight-result-product-"]',
-      fields: [
-        { key: "name", selector: 'a[href^="/products/"]:not([href$="/launches"])' },
-        { key: "link", selector: 'a[href^="/products/"]:not([href$="/launches"])', attr: "href" }
-      ],
-      limit: 5
-    }
-  },
-  {
-    id: "preset:hackernews-front",
-    name: "Hacker News \u9996\u9875",
-    url: "https://news.ycombinator.com/",
-    list: {
-      scope: "tr.athing",
-      fields: [
-        { key: "name", selector: "span.titleline > a" },
-        { key: "link", selector: "span.titleline > a", attr: "href" }
-      ],
-      limit: 10
-    }
-  },
-  {
-    id: "preset:wikipedia-search",
-    name: "Wikipedia \u641C\u7D22",
-    url: "https://en.wikipedia.org/w/index.php?search={{\u5173\u952E\u8BCD}}&title=Special:Search&fulltext=1",
-    list: {
-      scope: "ul.mw-search-results > li",
-      fields: [
-        { key: "name", selector: ".mw-search-result-heading a" },
-        { key: "link", selector: ".mw-search-result-heading a", attr: "href" },
-        { key: "snippet", selector: ".searchresult" }
-      ],
-      limit: 5
-    }
-  },
-  {
-    id: "preset:bilibili-search",
-    name: "\u54D4\u54E9\u54D4\u54E9\u641C\u7D22",
-    url: "https://search.bilibili.com/all?keyword={{\u5173\u952E\u8BCD}}",
-    list: {
-      scope: '.bili-video-card:has(a[href*="/video/BV"])',
-      fields: [
-        { key: "name", selector: "h3.bili-video-card__info--tit" },
-        { key: "link", selector: 'a[href*="/video/BV"]', attr: "href" }
-      ],
-      limit: 5
-    }
-  },
-  {
-    id: "preset:baidu-search",
-    name: "\u767E\u5EA6\u641C\u7D22",
-    url: "https://www.baidu.com/s?wd={{\u5173\u952E\u8BCD}}",
-    list: {
-      scope: "#content_left .c-container:has(h3 a)",
-      fields: [
-        { key: "name", selector: "h3" },
-        { key: "link", selector: "h3 a", attr: "href" }
-      ],
-      limit: 5
-    }
-  }
-];
-
 // src/backend/imt.ts
 import { createHash } from "node:crypto";
 
@@ -3157,7 +3072,6 @@ var WORKFLOWS_MAX = 100;
 var WORKFLOW_STEPS_MAX = 20;
 var WORKFLOW_REVISIONS_MAX = 10;
 var COLLECTIONS_KEY = "collections.items";
-var PRESETS_APPLIED_KEY = "presets.applied";
 var COLLECTIONS_MAX = 50;
 var COLLECT_FIELDS_MAX = 12;
 var COLLECT_ROWS_MAX = 50;
@@ -4518,49 +4432,6 @@ async function addCollection(ctx, input, by) {
   return collection;
 }
 __name(addCollection, "addCollection");
-async function seedPresets(ctx) {
-  const appliedRaw = await readKey(ctx, PRESETS_APPLIED_KEY);
-  const applied = new Set(Array.isArray(appliedRaw) ? appliedRaw.map((x) => String(x)) : []);
-  let changed = false;
-  for (const raw of presets_default) {
-    const id = String(raw.id ?? "");
-    if (!id || applied.has(id)) continue;
-    if (collections.some((c) => c.id === id)) {
-      applied.add(id);
-      changed = true;
-      continue;
-    }
-    if (collections.length >= COLLECTIONS_MAX) break;
-    try {
-      const spec = collectionSpecFrom(raw);
-      const now = Date.now();
-      collections.push({
-        id,
-        origin: originOfUrl(spec.url),
-        site: siteOf(spec.url),
-        name: spec.name,
-        url: spec.url,
-        params: spec.params,
-        list: spec.list,
-        ...spec.detail ? { detail: spec.detail } : {},
-        createdBy: "preset",
-        createdAt: now,
-        updatedAt: now,
-        uses: 0,
-        failures: 0
-      });
-    } catch (err) {
-      ctx.log.warn(`preset ${id} skipped: ${describe3(err)}`);
-    }
-    applied.add(id);
-    changed = true;
-  }
-  if (changed) {
-    await save(ctx, COLLECTIONS_KEY, collections, "collections");
-    await save(ctx, PRESETS_APPLIED_KEY, [...applied], "presets");
-  }
-}
-__name(seedPresets, "seedPresets");
 async function updateCollection(ctx, id, input) {
   const collection = collectionById(id);
   if (!collection) throw new Error("\u6CA1\u6709\u627E\u5230\u8FD9\u4E2A\u91C7\u96C6\u914D\u65B9");
@@ -5108,7 +4979,8 @@ async function loadState(ctx) {
     })).filter((x) => x.steps.length > 0).slice(0, WORKFLOWS_MAX);
   }
   if (Array.isArray(col)) {
-    collections = col.filter((x) => x && x.id && x.name && x.url).map((x) => ({
+    const rawCols = col;
+    collections = rawCols.filter((x) => x && x.id && x.name && x.url).filter((x) => x.createdBy !== "preset" && !String(x.id).startsWith("preset:")).map((x) => ({
       id: String(x.id),
       origin: String(x.origin) || originOfUrl(String(x.url)),
       site: String(x.site) || siteOf(String(x.url)),
@@ -5128,7 +5000,7 @@ async function loadState(ctx) {
           count: Math.min(COLLECT_DETAIL_MAX, Math.max(1, Number(x.detail.count) || 3))
         }
       } : {},
-      createdBy: x.createdBy === "agent" ? "agent" : x.createdBy === "preset" ? "preset" : "user",
+      createdBy: x.createdBy === "agent" ? "agent" : "user",
       createdAt: Number(x.createdAt) || Date.now(),
       updatedAt: Number(x.updatedAt) || Date.now(),
       uses: Number(x.uses) || 0,
@@ -5141,16 +5013,22 @@ async function loadState(ctx) {
         }
       } : {}
     })).filter((x) => x.list.fields.length > 0).slice(0, COLLECTIONS_MAX);
+    if (collections.length !== rawCols.length) {
+      await save(ctx, COLLECTIONS_KEY, collections, "collections");
+    }
   }
   if (Array.isArray(edges)) {
-    siteEdges = edges.filter((e) => e && typeof e.from === "string" && typeof e.to === "string").map((e) => ({
+    const rawEdges = edges;
+    siteEdges = rawEdges.filter((e) => e && typeof e.from === "string" && typeof e.to === "string").filter((e) => siteEnabled(siteOf(e.to)) && siteOf(e.from) === siteOf(e.to)).map((e) => ({
       ...e,
       type: e.type === "click" || e.type === "direct" ? e.type : "link",
       count: Math.max(1, Number(e.count) || 1),
       lastAt: Number(e.lastAt) || Date.now()
     })).slice(0, 400);
+    if (siteEdges.length !== rawEdges.length) {
+      await save(ctx, SITE_EDGES_KEY, siteEdges, "site edges");
+    }
   }
-  await seedPresets(ctx);
   const settings = s;
   privateMode = Boolean(settings?.private);
   selPopup = settings?.selPopup === true;
@@ -5255,7 +5133,7 @@ async function refreshTitle(ctx, tabId) {
 }
 __name(refreshTitle, "refreshTitle");
 function sitePagesFor(site, limit = 40) {
-  if (!site) return [];
+  if (!site || !siteEnabled(site)) return [];
   const byRoute = /* @__PURE__ */ new Map();
   const touch = /* @__PURE__ */ __name((rawUrl, opts = {}) => {
     const raw = String(rawUrl || "").trim();
@@ -5325,6 +5203,8 @@ function sitePagesFor(site, limit = 40) {
 __name(sitePagesFor, "sitePagesFor");
 async function recordSiteEdge(ctx, tabId, prevUrl, nextUrl) {
   if (!isRecordable(prevUrl) || !isRecordable(nextUrl)) return;
+  const site = siteOf(nextUrl);
+  if (!site || !siteEnabled(site) || siteOf(prevUrl) !== site) return;
   const from = routePatternOf(prevUrl);
   const to = routePatternOf(nextUrl);
   if (!from || !to || from === to) return;
@@ -6382,6 +6262,11 @@ plugin({
         }
         await save(ctx, FAVORITES_KEY, favorites, "favorites");
         const site = siteOf(url);
+        if (site && !siteEnabled(site)) {
+          const before = siteEdges.length;
+          siteEdges = siteEdges.filter((e) => siteOf(e.from) !== site && siteOf(e.to) !== site);
+          if (siteEdges.length !== before) await save(ctx, SITE_EDGES_KEY, siteEdges, "site edges");
+        }
         broadcast(ctx, "ui.favoritesChanged", { favorites });
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
@@ -6398,6 +6283,11 @@ plugin({
         favorites = favorites.filter((f) => urlKey(f.url) !== url);
         await save(ctx, FAVORITES_KEY, favorites, "favorites");
         const site = siteOf(url);
+        if (site && !siteEnabled(site)) {
+          const before = siteEdges.length;
+          siteEdges = siteEdges.filter((e) => siteOf(e.from) !== site && siteOf(e.to) !== site);
+          if (siteEdges.length !== before) await save(ctx, SITE_EDGES_KEY, siteEdges, "site edges");
+        }
         broadcast(ctx, "ui.favoritesChanged", { favorites });
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
@@ -6413,6 +6303,9 @@ plugin({
         const before = favorites.length;
         favorites = favorites.filter((f) => siteOf(f.url) !== site);
         await save(ctx, FAVORITES_KEY, favorites, "favorites");
+        const beforeEdges = siteEdges.length;
+        siteEdges = siteEdges.filter((e) => siteOf(e.from) !== site && siteOf(e.to) !== site);
+        if (siteEdges.length !== beforeEdges) await save(ctx, SITE_EDGES_KEY, siteEdges, "site edges");
         broadcast(ctx, "ui.favoritesChanged", { favorites });
         pushUrl(ctx, lastUrl);
         return { ok: true, site, removed: before - favorites.length };
@@ -6567,8 +6460,7 @@ plugin({
       case "collections.run": {
         const collection = collectionById(String(params.id ?? ""));
         if (!collection) return { ok: false, error: "\u91C7\u96C6\u914D\u65B9\u5DF2\u7ECF\u4E0D\u5728\u4E86" };
-        const userInitiated = params.userInitiated === true;
-        if (!userInitiated && !siteEnabled(collection.site)) {
+        if (!siteEnabled(collection.site)) {
           return {
             ok: false,
             locked: true,

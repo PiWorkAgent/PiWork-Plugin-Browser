@@ -1389,12 +1389,10 @@ check(
   JSON.stringify(store[COLLECTIONS_KEY]),
 );
 check(
-  'starter recipes arrive once, as ordinary preset collections',
-  store[COLLECTIONS_KEY].filter((c) => c.createdBy === 'preset').length === 6 &&
-    store[COLLECTIONS_KEY].some((c) => c.id === 'preset:github-trending') &&
-    store[COLLECTIONS_KEY].some(
-      (c) => c.id === 'preset:producthunt-search' && c.params.includes('关键词'),
-    ),
+  'no built-in presets are seeded',
+  !store[COLLECTIONS_KEY].some(
+    (c) => c.createdBy === 'preset' || String(c.id).startsWith('preset:'),
+  ),
   JSON.stringify(store[COLLECTIONS_KEY].map((c) => [c.id, c.createdBy])),
 );
 const colId = addedCol.id;
@@ -1501,9 +1499,9 @@ check(
 await callTool('browser_collect', { action: 'remove', id: badId });
 await panelRequest('col2', 'collections.remove', { id: colId });
 check(
-  'removing collections leaves only the starter presets',
+  'removing every collection leaves none behind',
   !store[COLLECTIONS_KEY].some((c) => c.id === colId || c.id === badId) &&
-    store[COLLECTIONS_KEY].every((c) => c.createdBy === 'preset'),
+    store[COLLECTIONS_KEY].length === 0,
   JSON.stringify(store[COLLECTIONS_KEY]),
 );
 

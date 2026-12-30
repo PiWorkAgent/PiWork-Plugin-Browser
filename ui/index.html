@@ -177,7 +177,7 @@
       user-select: none;
     }
     /* Site assets (recipes / collections) fold by default: the omnibox is for
-       addresses first, and six preset rows would push history out of sight. */
+       addresses first, and folded rows would push history out of sight. */
     .sec-toggle {
       display: flex;
       align-items: center;
@@ -2423,7 +2423,6 @@
                 spec += ' · 进 ' + col.detail.count + ' 条取 ' + col.detail.fields.map(function (f) { return f.key; }).join('/');
               }
               if (col.params && col.params.length) spec += ' · 参数 ' + col.params.join('/');
-              if (col.createdBy === 'preset') spec += ' · 预置';
               rows.push(
                 '<div class="recipe-row">' +
                   '<div class="row-main">' +
@@ -2863,7 +2862,7 @@
           }
           state.collectView = { id: collectId, busy: true, result: null, error: '' };
           renderList();
-          act('collections.run', { id: collectId, userInitiated: true }).then(function (res) {
+          act('collections.run', { id: collectId }).then(function (res) {
             state.collectView = {
               id: collectId,
               busy: false,
@@ -2904,7 +2903,7 @@
             done: false,
           };
           renderList();
-          act('collections.run', { id: cv.id, values: goValues, userInitiated: true }).then(function (res) {
+          act('collections.run', { id: cv.id, values: goValues }).then(function (res) {
             state.collectView = {
               id: cv.id,
               busy: false,

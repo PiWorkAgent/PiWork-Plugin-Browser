@@ -37,9 +37,6 @@
  */
 import { plugin, type PluginContext } from '@pi/plugin-sdk';
 import { getDomain } from 'tldts';
-// Starter site recipes. Data, not code: each row is editable/deletable in the
-// panel, and the engine has no per-site branch anywhere.
-import presets from './presets.json';
 import {
   PageTranslator,
   buildArticlePayload,
@@ -162,8 +159,6 @@ const WORKFLOW_REVISIONS_MAX = 10;
  * it fresh.
  */
 const COLLECTIONS_KEY = 'collections.items';
-/** Ids of starter recipes already offered once; deleting one is remembered. */
-const PRESETS_APPLIED_KEY = 'presets.applied';
 const COLLECTIONS_MAX = 50;
 const COLLECT_FIELDS_MAX = 12;
 const COLLECT_ROWS_MAX = 50;
@@ -478,7 +473,7 @@ interface Collection {
     /** How many of the first rows to open. */
     count: number;
   };
-  createdBy: 'user' | 'agent' | 'preset';
+  createdBy: 'user' | 'agent';
   createdAt: number;
   updatedAt: number;
   uses: number;
@@ -2471,54 +2466,6 @@ async function addCollection(
   return collection;
 }
 
-/**
- * Offer the starter recipes once. They are ordinary collections created with
- * `createdBy: 'preset'`: editable, deletable, health-tracked like any other.
- * Applied ids persist, so deleting one does not bring it back on next launch.
- */
-async function seedPresets(ctx: PluginContext): Promise<void> {
-  const appliedRaw = await readKey(ctx, PRESETS_APPLIED_KEY);
-  const applied = new Set(Array.isArray(appliedRaw) ? appliedRaw.map((x) => String(x)) : []);
-  let changed = false;
-  for (const raw of presets as Array<Record<string, unknown>>) {
-    const id = String(raw.id ?? '');
-    if (!id || applied.has(id)) continue;
-    if (collections.some((c) => c.id === id)) {
-      applied.add(id);
-      changed = true;
-      continue;
-    }
-    if (collections.length >= COLLECTIONS_MAX) break;
-    try {
-      const spec = collectionSpecFrom(raw);
-      const now = Date.now();
-      collections.push({
-        id,
-        origin: originOfUrl(spec.url),
-        site: siteOf(spec.url),
-        name: spec.name,
-        url: spec.url,
-        params: spec.params,
-        list: spec.list,
-        ...(spec.detail ? { detail: spec.detail } : {}),
-        createdBy: 'preset',
-        createdAt: now,
-        updatedAt: now,
-        uses: 0,
-        failures: 0,
-      });
-    } catch (err) {
-      ctx.log.warn(`preset ${id} skipped: ${describe(err)}`);
-    }
-    applied.add(id);
-    changed = true;
-  }
-  if (changed) {
-    await save(ctx, COLLECTIONS_KEY, collections, 'collections');
-    await save(ctx, PRESETS_APPLIED_KEY, [...applied], 'presets');
-  }
-}
-
 async function updateCollection(
   ctx: PluginContext,
   id: string,
@@ -3244,8 +3191,12 @@ async function loadState(ctx: PluginContext): Promise<void> {
       .slice(0, WORKFLOWS_MAX);
   }
   if (Array.isArray(col)) {
-    collections = (col as Collection[])
+    const rawCols = col as Collection[];
+    collections = rawCols
       .filter((x) => x && x.id && x.name && x.url)
+      // Drop the old built-in starter collections: collections are created
+      // only on favorited sites by the user or the agent now.
+      .filter((x) => (x.createdBy as string) !== 'preset' && !String(x.id).startsWith('preset:'))
       .map((x) => ({
         id: String(x.id),
         origin: String(x.origin) || originOfUrl(String(x.url)),
@@ -3270,12 +3221,7 @@ async function loadState(ctx: PluginContext): Promise<void> {
               },
             }
           : {}),
-        createdBy:
-          x.createdBy === 'agent'
-            ? ('agent' as const)
-            : x.createdBy === 'preset'
-              ? ('preset' as const)
-              : ('user' as const),
+        createdBy: (x.createdBy as string) === 'agent' ? ('agent' as const) : ('user' as const),
         createdAt: Number(x.createdAt) || Date.now(),
         updatedAt: Number(x.updatedAt) || Date.now(),
         uses: Number(x.uses) || 0,
@@ -3292,10 +3238,17 @@ async function loadState(ctx: PluginContext): Promise<void> {
       }))
       .filter((x) => x.list.fields.length > 0)
       .slice(0, COLLECTIONS_MAX);
+    // Persist the cleanup so the removed presets are gone from storage too.
+    if (collections.length !== rawCols.length) {
+      await save(ctx, COLLECTIONS_KEY, collections, 'collections');
+    }
   }
   if (Array.isArray(edges)) {
-    siteEdges = (edges as SiteEdge[])
+    const rawEdges = edges as SiteEdge[];
+    siteEdges = rawEdges
       .filter((e) => e && typeof e.from === 'string' && typeof e.to === 'string')
+      // Page edges are site experience: keep them only for favorited sites.
+      .filter((e) => siteEnabled(siteOf(e.to)) && siteOf(e.from) === siteOf(e.to))
       .map((e): SiteEdge => ({
         ...e,
         type: e.type === 'click' || e.type === 'direct' ? e.type : 'link',
@@ -3303,9 +3256,10 @@ async function loadState(ctx: PluginContext): Promise<void> {
         lastAt: Number(e.lastAt) || Date.now(),
       }))
       .slice(0, 400);
+    if (siteEdges.length !== rawEdges.length) {
+      await save(ctx, SITE_EDGES_KEY, siteEdges, 'site edges');
+    }
   }
-  // One-time starter recipes; applied ids make deletion permanent.
-  await seedPresets(ctx);
   const settings = s as { private?: boolean; selPopup?: boolean } | undefined;
   privateMode = Boolean(settings?.private);
   // Off unless the user turned it on — an absent key is a first run, and the
@@ -3473,7 +3427,8 @@ interface SitePageEntry {
  * edges between pages are only recorded from navigations actually observed.
  */
 function sitePagesFor(site: string, limit = 40): SitePageEntry[] {
-  if (!site) return [];
+  // Unfavorited sites are a first visit: no page records, no edges.
+  if (!site || !siteEnabled(site)) return [];
   const byRoute = new Map<string, SitePageEntry>();
   const touch = (
     rawUrl: string,
@@ -3559,6 +3514,8 @@ async function recordSiteEdge(
   nextUrl: string,
 ): Promise<void> {
   if (!isRecordable(prevUrl) || !isRecordable(nextUrl)) return;
+  const site = siteOf(nextUrl);
+  if (!site || !siteEnabled(site) || siteOf(prevUrl) !== site) return;
   const from = routePatternOf(prevUrl);
   const to = routePatternOf(nextUrl);
   if (!from || !to || from === to) return;
@@ -4874,6 +4831,11 @@ plugin({
         }
         await save(ctx, FAVORITES_KEY, favorites, 'favorites');
         const site = siteOf(url);
+        if (site && !siteEnabled(site)) {
+          const before = siteEdges.length;
+          siteEdges = siteEdges.filter((e) => siteOf(e.from) !== site && siteOf(e.to) !== site);
+          if (siteEdges.length !== before) await save(ctx, SITE_EDGES_KEY, siteEdges, 'site edges');
+        }
         // Bookmarks are bookmarks again: site experience consent lives in the
         // memory switch, so toggling the star never changes what the AI sees.
         broadcast(ctx, 'ui.favoritesChanged', { favorites });
@@ -4892,6 +4854,11 @@ plugin({
         favorites = favorites.filter((f) => urlKey(f.url) !== url);
         await save(ctx, FAVORITES_KEY, favorites, 'favorites');
         const site = siteOf(url);
+        if (site && !siteEnabled(site)) {
+          const before = siteEdges.length;
+          siteEdges = siteEdges.filter((e) => siteOf(e.from) !== site && siteOf(e.to) !== site);
+          if (siteEdges.length !== before) await save(ctx, SITE_EDGES_KEY, siteEdges, 'site edges');
+        }
         broadcast(ctx, 'ui.favoritesChanged', { favorites });
         if (lastUrl) pushUrl(ctx, lastUrl);
         return {
@@ -4909,6 +4876,9 @@ plugin({
         const before = favorites.length;
         favorites = favorites.filter((f) => siteOf(f.url) !== site);
         await save(ctx, FAVORITES_KEY, favorites, 'favorites');
+        const beforeEdges = siteEdges.length;
+        siteEdges = siteEdges.filter((e) => siteOf(e.from) !== site && siteOf(e.to) !== site);
+        if (siteEdges.length !== beforeEdges) await save(ctx, SITE_EDGES_KEY, siteEdges, 'site edges');
         broadcast(ctx, 'ui.favoritesChanged', { favorites });
         pushUrl(ctx, lastUrl);
         return { ok: true, site, removed: before - favorites.length };
@@ -5075,10 +5045,9 @@ plugin({
       case 'collections.run': {
         const collection = collectionById(String(params.id ?? ''));
         if (!collection) return { ok: false, error: '采集配方已经不在了' };
-        // A run started by the user from the panel is always allowed; the AI
-        // may run it only where memory is enabled (not off, not paused).
-        const userInitiated = params.userInitiated === true;
-        if (!userInitiated && !siteEnabled(collection.site)) {
+        // Collections exist only for favorited sites, and only there may they
+        // run — by the user or the agent alike.
+        if (!siteEnabled(collection.site)) {
           return {
             ok: false,
             locked: true,
