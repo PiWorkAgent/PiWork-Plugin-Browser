@@ -910,6 +910,10 @@ function panelTargets(): Set<string> {
 }
 /** Last URL the (visible) page reported — pushed to freshly mounted panels. */
 let lastUrl = '';
+/** Last browser panel instance the user touched — the tab "open page / run" targets. */
+let lastBrowserHost: string | null = null;
+/** Site the memory center should jump to on its next paint (set by openCenter). */
+let centerFocusSite: string | null = null;
 
 // ── Tab buckets (per-conversation mirror of the host's TabRegistry) ──────
 
@@ -1012,6 +1016,7 @@ function unbindHostTab(hostTabId: string): void {
   const engine = hostToEngine.get(hostTabId);
   if (engine && engineToHost.get(engine) === hostTabId) engineToHost.delete(engine);
   hostToEngine.delete(hostTabId);
+  if (lastBrowserHost === hostTabId) lastBrowserHost = null;
   hostSession.delete(hostTabId);
   loadedHosts.delete(hostTabId);
   pendingHostFocus.delete(engine ?? '');
@@ -1950,7 +1955,7 @@ function memoryLearningHint(
   memoryNudged.add(key);
   return (
     '\n\n（本站已收藏：如果这次操作里有一条下次能省事、可验证的事实——入口在哪、字段叫什么、操作后页面怎么变——' +
-    '可以用 browser_site_memory 记一条，AI 会自动记住（用户可在浏览器面板撤销）；判断性的规矩不要自己写。）'
+    '可以用 browser_site_memory 记一条，AI 会自动记住（用户可在「全部网站」里撤销）；判断性的规矩不要自己写。）'
   );
 }
 
@@ -4059,6 +4064,7 @@ plugin({
   async onPanelMounted(panelId, params, ctx, meta) {
     mountedPanels.add(panelId);
     const hostTabId = meta?.tabId ?? panelId ?? 'browser';
+    if (panelId === PANEL_ID) lastBrowserHost = hostTabId;
     const sessionId = meta?.sessionId ?? panelSession;
     panelSession = sessionId ?? panelSession;
     activeHostTab = hostTabId;
@@ -4234,6 +4240,7 @@ plugin({
 
   async onPanelActivated(panelId, _params, ctx, meta) {
     const hostTabId = meta?.tabId ?? panelId ?? 'browser';
+    if (panelId === PANEL_ID) lastBrowserHost = hostTabId;
     activeHostTab = hostTabId;
     const sessionId = meta?.sessionId ?? panelSession;
     if (sessionId) panelSession = sessionId;
@@ -4253,13 +4260,13 @@ plugin({
   },
 
   async onRequest(panelId, method, params, ctx, meta) {
-    void panelId;
     await ensureLoaded(ctx);
     // The panel serves the conversation on screen; its tab actions go to that
     // bucket. A nav with an empty bucket must CREATE the conversation's tab —
     // falling through to the manager's active tab would navigate whatever
     // another conversation last showed (the exact fight buckets exist to end).
     const hostTabId = meta?.tabId ?? activeHostTab ?? panelId ?? 'browser';
+    if (panelId === PANEL_ID) lastBrowserHost = hostTabId;
     const sessionId = meta?.sessionId ?? panelSession;
     const key = bucketKey(sessionId);
     const hostEngine = engineOfHost(hostTabId);
@@ -4687,8 +4694,14 @@ plugin({
       case 'recipes.run': {
         const rec = recipes.find((r) => r.id === String(params.id ?? ''));
         if (!rec) return { ok: false, error: '这条配方已经不在了' };
-        const tabId = targetTabId(key);
-        if (!tabId) return { ok: false, error: '这个会话还没有打开网页' };
+        if (!siteEnabled(rec.site)) {
+          return { ok: false, locked: true, error: memoryDisabledReason(rec.site) };
+        }
+        // Opened from the memory center (no session bound to that panel) or
+        // from the browser panel: fall back to the last browser tab touched.
+        const tabId =
+          targetTabId(key) ?? (lastBrowserHost ? engineOfHost(lastBrowserHost) : undefined);
+        if (!tabId) return { ok: false, error: '还没有打开网页的浏览器标签' };
         const here = await ctx.call<{ url?: string }>('browser.getUrl', { tabId });
         const whereUrl = here?.url ?? '';
         const where = originOfUrl(whereUrl);
@@ -5019,10 +5032,13 @@ plugin({
                 .sort((a, b) => b.lastOk - a.lastOk),
               runs: runLog.filter((r) => siteOf(r.origin) === site).slice(0, 10),
               collections: collections.filter((c) => c.site === site),
+              pages: sitePagesFor(site, 30),
             };
           })
           .sort((a, b) => a.site.localeCompare(b.site));
-        return { sites, workflows, generatedAt: Date.now() };
+        const focusSite = centerFocusSite;
+        centerFocusSite = null;
+        return { sites, workflows, focusSite, generatedAt: Date.now() };
       }
       /**
        * Open the memory-center panel. It is declared `hidden` in the manifest,
@@ -5030,8 +5046,48 @@ plugin({
        * dropdown (and the new-tab page) are the way in.
        */
       case 'memory.openCenter': {
+        const wanted = String(params.site ?? params.url ?? '').trim();
+        if (wanted) {
+          const asUrl = /^https?:\/\//i.test(wanted) ? wanted : `https://${wanted}`;
+          centerFocusSite = siteOf(asUrl) || wanted;
+        }
         await ctx.call('panel.open', { panelId: 'memory', focus: true });
+        if (centerFocusSite) ctx.send('memory', 'ui.focusSite', { site: centerFocusSite });
         return { ok: true };
+      }
+      /**
+       * Open a page from the memory center in the user's browser panel.
+       * Targets the browser panel the user last touched; when none is open,
+       * opens one directly on the page.
+       */
+      case 'sites.openPage': {
+        const url = normalizeUrl(String(params.url ?? ''));
+        const candidates = [lastBrowserHost, ...hostToEngine.keys()].filter(
+          (h, i, arr): h is string => !!h && arr.indexOf(h) === i && !!engineOfHost(h),
+        );
+        const host = candidates[0];
+        if (!host) {
+          await ctx.call('panel.open', { panelId: 'browser', focus: true, params: { url } });
+          return { ok: true, url };
+        }
+        const engineId = engineOfHost(host)!;
+        await ctx.call('panel.focusTab', { panelId: 'browser', tabId: host, focus: true }).catch(() => {});
+        const row = rowOfEngine(engineId);
+        const prevUrl = row?.url;
+        const result = await openDisplayUrl(ctx, url, engineId);
+        loadedHosts.add(host);
+        if (result?.url) {
+          lastUrl = result.url;
+          noteTabAction(engineId, result.url, 'direct');
+          if (row) row.url = result.url;
+          if (prevUrl && prevUrl !== result.url) {
+            void recordSiteEdge(ctx, engineId, prevUrl, result.url).catch(() => {});
+          }
+        }
+        if (row && result?.title) row.title = result.title;
+        await syncHostTab(ctx, host);
+        pushHostState(ctx, host);
+        return { ok: true, url: result?.url ?? url };
       }
       // ── Collections: deterministic reads ──
       case 'collections.list': {
@@ -5059,7 +5115,10 @@ plugin({
         for (const k of Object.keys(rawValues as Record<string, unknown>)) {
           values[k] = String((rawValues as Record<string, unknown>)[k] ?? '');
         }
-        const tabId = targetTabId(key) ?? (await ensureTab(ctx, key)).id;
+        const tabId =
+          targetTabId(key) ??
+          (lastBrowserHost ? engineOfHost(lastBrowserHost) : undefined) ??
+          (await ensureTab(ctx, key)).id;
         const result = await runCollection(ctx, collection, tabId, values);
         // A missing-parameter answer is not a failed run: the recipe never
         // started, so it must not count toward the stale-after-two-failures rule.
@@ -5156,7 +5215,7 @@ plugin({
             `siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, ` +
             `workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, ` +
             `collections.list, collections.run, collections.remove, memory.overview, ` +
-            `memory.openCenter)`,
+            `memory.openCenter, sites.openPage)`,
         );
     }
   },
@@ -6255,7 +6314,7 @@ async function handleTool(
           const note = added.note;
           pushSiteNotice(ctx, { kind: 'note', site, text: note.text, targetId: note.id });
           telemetry.browser = { ...(telemetry.browser ?? {}), site };
-          return `已记住（${site}）：${note.text}。用户可在浏览器面板「本站」里查看、修改或撤销。`;
+          return `已记住（${site}）：${note.text}。用户可在「全部网站」里查看、修改或撤销。`;
         }
         if (action === 'update') {
           const id = String(params.id ?? '').trim();

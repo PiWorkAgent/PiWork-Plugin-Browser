@@ -3378,6 +3378,8 @@ function panelTargets() {
 }
 __name(panelTargets, "panelTargets");
 var lastUrl = "";
+var lastBrowserHost = null;
+var centerFocusSite = null;
 var tabBuckets = /* @__PURE__ */ new Map();
 var panelSession = null;
 function bucketKey(sessionId) {
@@ -3415,6 +3417,7 @@ function unbindHostTab(hostTabId) {
   const engine = hostToEngine.get(hostTabId);
   if (engine && engineToHost.get(engine) === hostTabId) engineToHost.delete(engine);
   hostToEngine.delete(hostTabId);
+  if (lastBrowserHost === hostTabId) lastBrowserHost = null;
   hostSession.delete(hostTabId);
   loadedHosts.delete(hostTabId);
   pendingHostFocus.delete(engine ?? "");
@@ -4029,7 +4032,7 @@ function memoryLearningHint(sessionKey, site, stepCount, pagePath = "/") {
   if (memoryNudged.has(key)) return "";
   if (memoryNudged.size > 1e3) memoryNudged.clear();
   memoryNudged.add(key);
-  return "\n\n\uFF08\u672C\u7AD9\u5DF2\u6536\u85CF\uFF1A\u5982\u679C\u8FD9\u6B21\u64CD\u4F5C\u91CC\u6709\u4E00\u6761\u4E0B\u6B21\u80FD\u7701\u4E8B\u3001\u53EF\u9A8C\u8BC1\u7684\u4E8B\u5B9E\u2014\u2014\u5165\u53E3\u5728\u54EA\u3001\u5B57\u6BB5\u53EB\u4EC0\u4E48\u3001\u64CD\u4F5C\u540E\u9875\u9762\u600E\u4E48\u53D8\u2014\u2014\u53EF\u4EE5\u7528 browser_site_memory \u8BB0\u4E00\u6761\uFF0CAI \u4F1A\u81EA\u52A8\u8BB0\u4F4F\uFF08\u7528\u6237\u53EF\u5728\u6D4F\u89C8\u5668\u9762\u677F\u64A4\u9500\uFF09\uFF1B\u5224\u65AD\u6027\u7684\u89C4\u77E9\u4E0D\u8981\u81EA\u5DF1\u5199\u3002\uFF09";
+  return "\n\n\uFF08\u672C\u7AD9\u5DF2\u6536\u85CF\uFF1A\u5982\u679C\u8FD9\u6B21\u64CD\u4F5C\u91CC\u6709\u4E00\u6761\u4E0B\u6B21\u80FD\u7701\u4E8B\u3001\u53EF\u9A8C\u8BC1\u7684\u4E8B\u5B9E\u2014\u2014\u5165\u53E3\u5728\u54EA\u3001\u5B57\u6BB5\u53EB\u4EC0\u4E48\u3001\u64CD\u4F5C\u540E\u9875\u9762\u600E\u4E48\u53D8\u2014\u2014\u53EF\u4EE5\u7528 browser_site_memory \u8BB0\u4E00\u6761\uFF0CAI \u4F1A\u81EA\u52A8\u8BB0\u4F4F\uFF08\u7528\u6237\u53EF\u5728\u300C\u5168\u90E8\u7F51\u7AD9\u300D\u91CC\u64A4\u9500\uFF09\uFF1B\u5224\u65AD\u6027\u7684\u89C4\u77E9\u4E0D\u8981\u81EA\u5DF1\u5199\u3002\uFF09";
 }
 __name(memoryLearningHint, "memoryLearningHint");
 function normalizeNoteText(input) {
@@ -5620,6 +5623,7 @@ plugin({
   async onPanelMounted(panelId, params, ctx, meta) {
     mountedPanels.add(panelId);
     const hostTabId = meta?.tabId ?? panelId ?? "browser";
+    if (panelId === PANEL_ID) lastBrowserHost = hostTabId;
     const sessionId = meta?.sessionId ?? panelSession;
     panelSession = sessionId ?? panelSession;
     activeHostTab = hostTabId;
@@ -5747,6 +5751,7 @@ plugin({
   },
   async onPanelActivated(panelId, _params, ctx, meta) {
     const hostTabId = meta?.tabId ?? panelId ?? "browser";
+    if (panelId === PANEL_ID) lastBrowserHost = hostTabId;
     activeHostTab = hostTabId;
     const sessionId = meta?.sessionId ?? panelSession;
     if (sessionId) panelSession = sessionId;
@@ -5766,6 +5771,7 @@ plugin({
   async onRequest(panelId, method, params, ctx, meta) {
     await ensureLoaded(ctx);
     const hostTabId = meta?.tabId ?? activeHostTab ?? panelId ?? "browser";
+    if (panelId === PANEL_ID) lastBrowserHost = hostTabId;
     const sessionId = meta?.sessionId ?? panelSession;
     const key = bucketKey(sessionId);
     const hostEngine = engineOfHost(hostTabId);
@@ -6140,8 +6146,11 @@ plugin({
       case "recipes.run": {
         const rec = recipes.find((r) => r.id === String(params.id ?? ""));
         if (!rec) return { ok: false, error: "\u8FD9\u6761\u914D\u65B9\u5DF2\u7ECF\u4E0D\u5728\u4E86" };
-        const tabId = targetTabId(key);
-        if (!tabId) return { ok: false, error: "\u8FD9\u4E2A\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u6253\u5F00\u7F51\u9875" };
+        if (!siteEnabled(rec.site)) {
+          return { ok: false, locked: true, error: memoryDisabledReason(rec.site) };
+        }
+        const tabId = targetTabId(key) ?? (lastBrowserHost ? engineOfHost(lastBrowserHost) : void 0);
+        if (!tabId) return { ok: false, error: "\u8FD8\u6CA1\u6709\u6253\u5F00\u7F51\u9875\u7684\u6D4F\u89C8\u5668\u6807\u7B7E" };
         const here = await ctx.call("browser.getUrl", { tabId });
         const whereUrl = here?.url ?? "";
         const where = originOfUrl(whereUrl);
@@ -6436,10 +6445,13 @@ plugin({
             notes: notesForSite(site),
             recipes: recipes.filter((r) => r.site === site && r.status !== "draft").sort((a, b) => b.lastOk - a.lastOk),
             runs: runLog.filter((r) => siteOf(r.origin) === site).slice(0, 10),
-            collections: collections.filter((c) => c.site === site)
+            collections: collections.filter((c) => c.site === site),
+            pages: sitePagesFor(site, 30)
           };
         }).sort((a, b) => a.site.localeCompare(b.site));
-        return { sites, workflows, generatedAt: Date.now() };
+        const focusSite = centerFocusSite;
+        centerFocusSite = null;
+        return { sites, workflows, focusSite, generatedAt: Date.now() };
       }
       /**
        * Open the memory-center panel. It is declared `hidden` in the manifest,
@@ -6447,8 +6459,50 @@ plugin({
        * dropdown (and the new-tab page) are the way in.
        */
       case "memory.openCenter": {
+        const wanted = String(params.site ?? params.url ?? "").trim();
+        if (wanted) {
+          const asUrl = /^https?:\/\//i.test(wanted) ? wanted : `https://${wanted}`;
+          centerFocusSite = siteOf(asUrl) || wanted;
+        }
         await ctx.call("panel.open", { panelId: "memory", focus: true });
+        if (centerFocusSite) ctx.send("memory", "ui.focusSite", { site: centerFocusSite });
         return { ok: true };
+      }
+      /**
+       * Open a page from the memory center in the user's browser panel.
+       * Targets the browser panel the user last touched; when none is open,
+       * opens one directly on the page.
+       */
+      case "sites.openPage": {
+        const url = normalizeUrl(String(params.url ?? ""));
+        const candidates = [lastBrowserHost, ...hostToEngine.keys()].filter(
+          (h, i, arr) => !!h && arr.indexOf(h) === i && !!engineOfHost(h)
+        );
+        const host = candidates[0];
+        if (!host) {
+          await ctx.call("panel.open", { panelId: "browser", focus: true, params: { url } });
+          return { ok: true, url };
+        }
+        const engineId = engineOfHost(host);
+        await ctx.call("panel.focusTab", { panelId: "browser", tabId: host, focus: true }).catch(() => {
+        });
+        const row = rowOfEngine(engineId);
+        const prevUrl = row?.url;
+        const result = await openDisplayUrl(ctx, url, engineId);
+        loadedHosts.add(host);
+        if (result?.url) {
+          lastUrl = result.url;
+          noteTabAction(engineId, result.url, "direct");
+          if (row) row.url = result.url;
+          if (prevUrl && prevUrl !== result.url) {
+            void recordSiteEdge(ctx, engineId, prevUrl, result.url).catch(() => {
+            });
+          }
+        }
+        if (row && result?.title) row.title = result.title;
+        await syncHostTab(ctx, host);
+        pushHostState(ctx, host);
+        return { ok: true, url: result?.url ?? url };
       }
       // ── Collections: deterministic reads ──
       case "collections.list": {
@@ -6472,7 +6526,7 @@ plugin({
         for (const k of Object.keys(rawValues)) {
           values[k] = String(rawValues[k] ?? "");
         }
-        const tabId = targetTabId(key) ?? (await ensureTab(ctx, key)).id;
+        const tabId = targetTabId(key) ?? (lastBrowserHost ? engineOfHost(lastBrowserHost) : void 0) ?? (await ensureTab(ctx, key)).id;
         const result = await runCollection(ctx, collection, tabId, values);
         if (!result.missing?.length) {
           await recordCollectionRun(ctx, collection, result.ok, result.error ?? "");
@@ -6552,7 +6606,7 @@ plugin({
       }
       default:
         throw new Error(
-          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, sitePages.list, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, notices.dismiss, notices.undo, sites.export, find.search, find.close, tabs.new, tabs.activate, tabs.close, challenge.openExternal, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter)`
+          `unknown panel method: ${method} (known: nav.open, nav.back, nav.forward, nav.reload, state.get, omnibox.search, sitePages.list, favorites.toggle, favorites.remove, favorites.untrustSite, history.clear, sel.theme, settings.setPrivate, settings.setSelPopup, notices.dismiss, notices.undo, sites.export, find.search, find.close, tabs.new, tabs.activate, tabs.close, challenge.openExternal, tabs.reorder, split.set, recipes.list, recipes.update, recipes.promote, recipes.delete, recipes.run, siteMemory.list, siteMemory.add, siteMemory.update, siteMemory.remove, siteMemory.resolve, siteMemory.restore, siteMemory.runs, recipes.restore, workflows.list, workflows.add, workflows.update, workflows.remove, workflows.restore, collections.list, collections.run, collections.remove, memory.overview, memory.openCenter, sites.openPage)`
         );
     }
   },
@@ -7383,7 +7437,7 @@ async function handleTool(name, params, ctx, call, telemetry) {
         const note = added.note;
         pushSiteNotice(ctx, { kind: "note", site, text: note.text, targetId: note.id });
         telemetry.browser = { ...telemetry.browser ?? {}, site };
-        return `\u5DF2\u8BB0\u4F4F\uFF08${site}\uFF09\uFF1A${note.text}\u3002\u7528\u6237\u53EF\u5728\u6D4F\u89C8\u5668\u9762\u677F\u300C\u672C\u7AD9\u300D\u91CC\u67E5\u770B\u3001\u4FEE\u6539\u6216\u64A4\u9500\u3002`;
+        return `\u5DF2\u8BB0\u4F4F\uFF08${site}\uFF09\uFF1A${note.text}\u3002\u7528\u6237\u53EF\u5728\u300C\u5168\u90E8\u7F51\u7AD9\u300D\u91CC\u67E5\u770B\u3001\u4FEE\u6539\u6216\u64A4\u9500\u3002`;
       }
       if (action === "update") {
         const id = String(params.id ?? "").trim();

@@ -313,6 +313,37 @@
       .hint { font-size: 10.5px; line-height: 1.5; margin: 4px 0 8px; }
       .editbox input { height: 30px; border-radius: 6px; }
       .wf-step input, .wf-editor input { border-radius: 6px; }
+
+      /* ── site filter + ported site experience views ── */
+      .site-filter { margin: 10px 14px 2px; display: flex; }
+      .site-filter button { flex: 1; }
+      .page-row .acts button, .row .acts .open-btn {
+        width: auto;
+        padding: 0 7px;
+        font-size: 11px;
+        border: none;
+        color: var(--muted);
+      }
+      .view-box {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin: 10px 0;
+        background: hsl(var(--accent, 221 19% 17%) / 0.3);
+      }
+      .run-tip { color: var(--muted); font-size: 10.5px; margin-bottom: 8px; }
+      .run-head { font-weight: 600; margin-bottom: 6px; }
+      .run-head.bad { color: var(--danger); }
+      .run-out { margin-top: 8px; }
+      .line { font-size: 11px; color: var(--muted); padding: 1px 0; word-break: break-word; }
+      .run-step, .re-step { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; flex-wrap: wrap; }
+      .run-step input, .re-step input { flex: 1; min-width: 110px; height: 28px; }
+      .re-name-label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+      .re-name-label input { flex: 1; height: 28px; }
+      .re-kind { flex: none; font-size: 10px; color: var(--muted); width: 44px; }
+      .re-warn { color: var(--danger); font-size: 11px; margin: 6px 0; }
+      .run-vals { margin-top: 8px; }
+      .re-actions { display: flex; gap: 8px; margin-top: 10px; }
     </style>
   </head>
   <body>
@@ -350,6 +381,9 @@
           historyNoteId: '',
           wfDraft: null,     // {id?, name, steps:[{text,site,recipe}]}
           wfHistoryId: '',
+          siteFilter: 'fav', // 'fav' | 'unfav' | 'all'
+          view: null,        // recipe-run / recipe-edit / recipe-history / collection-run
+          pendingFocusSite: '',
           error: '',
         };
         var side = document.getElementById('side');
@@ -429,14 +463,32 @@
             return;
           }
           var html = '';
-          var sites = state.overview.sites
-            .filter(function (s) {
-              return (s.notes && s.notes.length) || (s.recipes && s.recipes.length) ||
-                (s.collections && s.collections.length) || (s.runs && s.runs.length);
-            })
-            .filter(siteMatches);
-          html += '<div class="sec">有记录的网站 · ' + sites.length + '</div>';
-          if (!sites.length) html += '<div class="empty">还没有记录——收藏网站并在上面让 AI 做事后，会自动出现在这里</div>';
+          var matching = state.overview.sites.filter(siteMatches);
+          var filter = state.siteFilter || 'fav';
+          var favCount = matching.filter(function (s) { return s.siteEnabled !== false; }).length;
+          var unfavCount = matching.length - favCount;
+          html +=
+            '<div class="site-filter segmented">' +
+              '<button type="button" class="' + (filter === 'fav' ? 'on' : '') + '" data-site-filter="fav">已收藏 ' + favCount + '</button>' +
+              '<button type="button" class="' + (filter === 'unfav' ? 'on' : '') + '" data-site-filter="unfav">未收藏 ' + unfavCount + '</button>' +
+              '<button type="button" class="' + (filter === 'all' ? 'on' : '') + '" data-site-filter="all">全部 ' + matching.length + '</button>' +
+            '</div>';
+          var sites = matching.filter(function (s) {
+            if (filter === 'fav') return s.siteEnabled !== false;
+            if (filter === 'unfav') return s.siteEnabled === false;
+            return true;
+          });
+          var heading = filter === 'fav' ? '收藏的网站' : filter === 'unfav' ? '未收藏的网站' : '全部网站';
+          html += '<div class="sec">' + heading + ' · ' + sites.length + '</div>';
+          if (!sites.length) {
+            html += '<div class="empty">' +
+              (filter === 'fav'
+                ? '还没有收藏的网站——在浏览器地址栏点 ★ 收藏后，这里会列出它'
+                : filter === 'unfav'
+                  ? '没有未收藏但有旧数据的网站'
+                  : '还没有记录——收藏网站并在上面让 AI 做事后，会自动出现在这里') +
+            '</div>';
+          }
           for (var i = 0; i < sites.length; i++) {
             var s = sites[i];
             var groups = noteGroups(s);
@@ -450,10 +502,15 @@
             if (fails) bits.push(fails + ' 次失败');
             else if (s.runs && s.runs.length && !bits.length) bits.push('有运行记录');
             var on = state.sel && state.sel.kind === 'site' && state.sel.origin === s.origin;
+            var siteSub = bits.length
+              ? bits.join(' · ')
+              : s.siteEnabled !== false
+                ? '已收藏 · 还没有记录'
+                : '还没有内容';
             html +=
               '<button class="item' + (on ? ' on' : '') + (s.siteEnabled === false ? ' dim' : '') + '" data-site="' + esc(s.origin) + '">' +
                 '<span class="t">' + esc(s.site || s.origin) + '</span>' +
-                '<span class="s">' + (bits.length ? esc(bits.join(' · ')) : '还没有内容') + '</span>' +
+                '<span class="s">' + esc(siteSub) + '</span>' +
               '</button>';
           }
           var wfs = state.overview.workflows.filter(workflowMatches);
@@ -519,7 +576,213 @@
             '<div class="acts">' + actions + '</div></div>';
         }
 
+        function recipeOf(site, id) {
+          return (site.recipes || []).filter(function (r) { return r.id === id; })[0] || null;
+        }
+        function collectionOf(site, id) {
+          return (site.collections || []).filter(function (c) { return c.id === id; })[0] || null;
+        }
+        function prettyTarget(t) {
+          var m = /^alt\(([\s\S]*)\)$/.exec(String(t || ''));
+          if (!m) return String(t || '');
+          var parts = m[1].split('||').map(function (s) { return s.trim(); }).filter(Boolean);
+          if (parts.length <= 1) return parts[0] || String(t || '');
+          return parts[0] + ' …';
+        }
+
+        function recipeRunHtml(site) {
+          var v = state.view;
+          var rec = recipeOf(site, v.recipeId) || v.snapshot;
+          if (!rec) {
+            return '<div class="detail-head"><h2>运行快捷操作</h2></div>' +
+              '<div class="empty">这条快捷操作已经不在了</div>' +
+              '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+          }
+          var bad = rec.lastError ? rec.lastError.step : 0;
+          var tokens = [];
+          var steps = '';
+          for (var i = 0; i < rec.steps.length; i++) {
+            var st = rec.steps[i];
+            var found = String(st.value || '').match(/\{\{\d+\}\}/g) || [];
+            for (var k = 0; k < found.length; k++) {
+              if (tokens.indexOf(found[k]) === -1) tokens.push(found[k]);
+            }
+            steps +=
+              '<div class="run-step' + (bad === i + 1 ? ' bad' : '') + '">' +
+                '<span class="re-kind">' + esc(st.kind) + '</span>' +
+                '<span>' + esc(prettyTarget(st.target)) + '</span>' +
+                (st.kind === 'upload'
+                  ? '<input class="run-file" data-step="' + i + '" placeholder="本地文件绝对路径" value="' +
+                      esc(v.values['file:' + i] || '') + '">'
+                  : '') +
+              '</div>';
+          }
+          var params = '';
+          for (var t = 0; t < tokens.length; t++) {
+            params +=
+              '<label class="re-name-label">参数 ' + esc(tokens[t].replace(/[{}]/g, '')) +
+                '<input class="run-val" data-token="' + esc(tokens[t]) + '" value="' +
+                  esc(v.values[tokens[t]] || '') + '">' +
+              '</label>';
+          }
+          var out = '';
+          if (v.busy) {
+            out = '<div class="run-head">正在运行…</div>';
+          } else if (v.done) {
+            if (v.failedStep) out += '<div class="run-head bad">第 ' + v.failedStep + ' 步失败：' + esc(v.error || '') + '</div>';
+            else if (v.error) out += '<div class="run-head bad">' + esc(v.error) + '</div>';
+            else out += '<div class="run-head">✓ 跑完了 ' + (v.log || []).length + ' 步</div>';
+            for (var l = 0; l < (v.log || []).length; l++) out += '<div class="line">' + esc(v.log[l]) + '</div>';
+            for (var g = 0; g < (v.gaps || []).length; g++) out += '<div class="line">⚠ ' + esc(v.gaps[g]) + '</div>';
+            out = '<div class="run-out">' + out + '</div>';
+          }
+          return (
+            '<div class="detail-head"><h2>运行快捷操作 · ' + esc(rec.name) + '</h2>' +
+              '<span class="badge">' + rec.steps.length + ' 步</span></div>' +
+            '<div class="detail-sub">会真的执行每一步——发消息、提交表单、下单这类操作会真的发生。作用于当前浏览器标签；如果标签不在这个网站，会提示先打开它。</div>' +
+            '<div class="view-box" data-view-kind="recipe-run">' +
+              steps + params +
+              '<div class="re-actions">' +
+                '<button class="primary" data-run-go="1"' + (v.busy ? ' disabled' : '') + '>' + (v.done ? '再运行' : '运行') + '</button>' +
+                '<button class="ghost" data-view-close="1">' + (v.done ? '关闭' : '取消') + '</button>' +
+              '</div>' + out +
+            '</div>'
+          );
+        }
+
+        function recipeEditHtml(site) {
+          var ed = state.view.recipe;
+          var html = '<div class="detail-head"><h2>编辑快捷操作</h2></div>';
+          if (ed.lastError) {
+            html += '<div class="re-warn">上次运行在第 ' + ed.lastError.step + ' 步失败：' +
+              esc(ed.lastError.message || '（没有记录原因）') + '</div>';
+          }
+          html += '<div class="view-box" data-view-kind="recipe-edit">';
+          html += '<label class="re-name-label">名称<input class="re-name" value="' + esc(ed.name) + '"></label>';
+          for (var i = 0; i < ed.steps.length; i++) {
+            var st = ed.steps[i];
+            var hasValue = st.kind === 'fill' || st.kind === 'select';
+            var bad = ed.lastError && ed.lastError.step === i + 1;
+            html +=
+              '<div class="re-step' + (bad ? ' bad' : '') + '" data-step="' + i + '" data-kind="' + esc(st.kind) + '">' +
+                '<span class="re-kind">' + esc(st.kind) + '</span>' +
+                '<input class="re-target" value="' + esc(st.target) + '" placeholder="目标: #id / [name=…] / role=… / text=…">' +
+                (hasValue ? '<input class="re-value" value="' + esc(st.value || '') + '" placeholder="值，如 {{1}}">' : '') +
+                '<input class="re-expect" value="' + esc(st.expect || '') + '" placeholder="预期（可空）">' +
+              '</div>';
+          }
+          html += '<div class="re-actions"><button class="primary" data-recipe-save="1">保存</button>' +
+            '<button class="ghost" data-view-close="1">取消</button></div></div>';
+          return html;
+        }
+
+        function recipeHistoryHtml(site) {
+          var rec = recipeOf(site, state.view.recipeId);
+          var html = '<div class="detail-head"><h2>修订历史' + (rec ? ' · ' + esc(rec.name) : '') + '</h2></div>';
+          if (!rec) {
+            return html + '<div class="empty">这条快捷操作已经不在了</div>' +
+              '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+          }
+          var revs = (rec.revisions || []).slice().reverse();
+          html += '<div class="hint">手动编辑快捷操作后才会留下修订历史；恢复会回到那一版并记录一次新的修改。</div>';
+          if (!revs.length) html += '<div class="empty">还没有修订历史</div>';
+          for (var i = 0; i < revs.length; i++) {
+            var rev = revs[i];
+            html += '<div class="hist-row"><span class="when">' + esc(whenLabel(rev.at)) + '</span>' +
+              '<span class="t">' + esc(rev.name || '（无名称）') + ' · ' + rev.steps.length + ' 步</span>' +
+              '<button data-recipe-restore="' + rev.at + '">恢复</button></div>';
+          }
+          html += '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+          return html;
+        }
+
+        function collectionRunHtml(site) {
+          var v = state.view;
+          var col = collectionOf(site, v.collectionId);
+          var head = '<div class="detail-head"><h2>' + (col ? '运行快捷读取 · ' + esc(col.name) : '快捷读取') + '</h2>' +
+            (col ? '<span class="badge">' + col.list.fields.length + ' 字段</span>' : '') + '</div>';
+          if (!col) {
+            return head + '<div class="empty">这条快捷读取已经不在了</div>' +
+              '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+          }
+          var params = v.params || col.params || [];
+          var paramForm = '';
+          if (params.length) {
+            paramForm = '<div class="run-tip">这条配方需要参数，填好再运行——会真实打开页面，只读取字段。</div>';
+            for (var pi = 0; pi < params.length; pi++) {
+              var pv = String((v.values && v.values[params[pi]]) || '');
+              paramForm +=
+                '<label class="re-name-label">' + esc(params[pi]) +
+                  '<input class="collect-val run-val" data-param="' + esc(params[pi]) + '" value="' + esc(pv) + '">' +
+                '</label>';
+            }
+          }
+          var actions = function (label) {
+            return '<div class="re-actions">' +
+              (params.length
+                ? '<button class="primary" data-collect-go="1"' + (v.busy ? ' disabled' : '') + '>' + label + '</button>'
+                : '') +
+              '<button class="ghost" data-view-close="1">' + (v.done ? '关闭' : '取消') + '</button>' +
+            '</div>';
+          };
+          var body = '';
+          if (v.busy) {
+            body = '<div class="run-head">正在运行：会真实打开页面并只读取字段…</div>';
+          } else if (v.prompt) {
+            body = paramForm + actions('运行');
+          } else {
+            if (v.error) {
+              body += '<div class="run-head bad">' + esc(v.error) + '</div>';
+            } else {
+              var res = v.result || {};
+              var items = res.list || [];
+              body += '<div class="run-head">✓ ' + items.length + ' 条 · ' +
+                ((res.ms || 0) / 1000).toFixed(1) + 's（只返回字段，没有页面快照）</div>';
+              body += '<div class="run-out">';
+              for (var i = 0; i < items.length; i++) {
+                var parts = [];
+                for (var k in items[i]) {
+                  if (!Object.prototype.hasOwnProperty.call(items[i], k)) continue;
+                  var val = String(items[i][k] || '');
+                  if (val) parts.push(k + ': ' + (val.length > 120 ? val.slice(0, 120) + '…' : val));
+                }
+                body += '<div class="line">' + (i + 1) + '. ' + esc(parts.join(' · ')) + '</div>';
+              }
+              var details = res.details || [];
+              if (details.length) {
+                body += '<div class="line" style="margin-top:6px">详情：</div>';
+                for (var d = 0; d < details.length; d++) {
+                  body += '<div class="line">- ' + esc(details[d].url || '') + '</div>';
+                  var fields = details[d].fields || {};
+                  for (var fk in fields) {
+                    if (!Object.prototype.hasOwnProperty.call(fields, fk)) continue;
+                    var fv = String(fields[fk] || '');
+                    if (fv) {
+                      body += '<div class="line">&nbsp;&nbsp;' + esc(fk) + ': ' +
+                        esc(fv.length > 200 ? fv.slice(0, 200) + '…' : fv) + '</div>';
+                    }
+                  }
+                }
+              }
+              body += '</div>';
+            }
+            body += paramForm + actions('再运行');
+          }
+          return (
+            head +
+            '<div class="detail-sub">真实打开页面，只返回你点名的字段（不调用模型）；作用于当前浏览器标签。</div>' +
+            '<div class="view-box" data-view-kind="collection-run">' + body + '</div>'
+          );
+        }
+
         function renderSite(site) {
+          if (state.view && state.view.origin === site.origin) {
+            if (state.view.kind === 'recipe-run') detail.innerHTML = recipeRunHtml(site);
+            else if (state.view.kind === 'recipe-edit') detail.innerHTML = recipeEditHtml(site);
+            else if (state.view.kind === 'recipe-history') detail.innerHTML = recipeHistoryHtml(site);
+            else if (state.view.kind === 'collection-run') detail.innerHTML = collectionRunHtml(site);
+            return;
+          }
           var groups = noteGroups(site);
           var html = '';
           html += '<div class="detail-head"><h2>' + esc(site.site || site.origin) + '</h2>' +
@@ -530,10 +793,38 @@
             '</div>';
           html += '<div class="detail-sub">' +
             (site.siteEnabled === false
-              ? '这个网站还没收藏：AI 不会读取或继续记录它的记忆；重新收藏后恢复。'
+              ? '这个网站还没收藏：AI 不会读取或继续记录它的记忆；重新收藏后恢复。' +
+                '<button type="button" data-fav-site="1">★ 收藏这个网站</button>'
               : 'AI 打开本站时会先带上与当前页面最相关的几条记忆；这是记忆，不是页面实时状态。') +
             '</div>';
           if (state.error) html += '<div class="banner">' + esc(state.error) + '</div>';
+
+          // Pages known for this site (visited / recorded — not a crawl).
+          var pages = site.pages || [];
+          if (pages.length) {
+            html += '<div class="group">🔗 去过的页面 · ' + pages.length + '</div>';
+            var shownPages = pages.slice(0, 10);
+            for (var pi = 0; pi < shownPages.length; pi++) {
+              var sp = shownPages[pi];
+              var spSrc = (sp.sources || []).filter(function (x) { return x !== '浏览'; })[0] || '';
+              var spFrom = '';
+              if (sp.discoveredFrom) {
+                var fromPath = String(sp.discoveredFrom).replace(/^https?:\/\/[^/]+/, '') || '/';
+                spFrom = ' · 从 ' + fromPath + (sp.discoveredBy ? '（' + sp.discoveredBy + '）' : '') + '过去';
+              }
+              html +=
+                '<div class="row page-row">' +
+                  '<div class="main"><div class="text">' + esc(sp.title || sp.url.replace(/^https?:\/\//, '')) + '</div>' +
+                  '<div class="meta">' + esc(sp.url.replace(/^https?:\/\//, '')) +
+                    (spSrc ? ' · ' + esc(spSrc) : '') + esc(spFrom) + '</div></div>' +
+                  '<div class="acts"><button class="open-btn" data-open-page="' + esc(sp.url) + '" title="在浏览器标签里打开">打开 ›</button></div>' +
+                '</div>';
+            }
+            if (pages.length > shownPages.length) {
+              html += '<div class="hint">还有 ' + (pages.length - shownPages.length) +
+                ' 个页面未列出（可让 AI 用 browser_site_pages 查询或搜索）。</div>';
+            }
+          }
 
           if (groups.suspect.length) {
             html += '<div class="group warn">已暂停 · ' + groups.suspect.length + ' · 页面和它不符，等你核对</div>';
@@ -548,7 +839,7 @@
           var recs = site.recipes || [];
           if (recs.length) {
             html += '<div class="group">⚡ 快捷操作 · ' + recs.length + '</div>';
-            html += '<div class="hint">同一个操作在本站成功做完两次会存成快捷操作；在浏览器面板的「本站」里可以 ▶ 运行或编辑，这里可以删除。</div>';
+            html += '<div class="hint">同一个操作在本站成功做完两次会存成快捷操作；可以在这里 ▶ 运行（作用于当前浏览器标签）、编辑或删除。</div>';
             for (var ri = 0; ri < recs.length; ri++) {
               var rec = recs[ri];
               var recState = rec.failures >= 2 ? ' · 已过时' : '';
@@ -556,14 +847,19 @@
               html += '<div class="row">' +
                 '<div class="main"><div class="text">' + esc(rec.name) + '</div>' +
                 '<div class="meta">' + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' + esc(recBroke + recState) + '</div></div>' +
-                '<div class="acts"><button data-recipe-del="' + esc(rec.id) + '" title="删除这个快捷操作">✕</button></div></div>';
+                '<div class="acts">' +
+                  '<button data-recipe-run="' + esc(rec.id) + '" title="运行这条快捷操作（真的执行每一步）">▶</button>' +
+                  '<button data-recipe-history="' + esc(rec.id) + '" title="修订历史（可恢复）">↺</button>' +
+                  '<button data-recipe-edit="' + esc(rec.id) + '" title="编辑这条快捷操作">✎</button>' +
+                  '<button data-recipe-del="' + esc(rec.id) + '" title="删除这个快捷操作">✕</button>' +
+                '</div></div>';
             }
           }
 
           var cols = site.collections || [];
           if (cols.length) {
             html += '<div class="group">🧲 快捷读取（高级）· ' + cols.length + '</div>';
-            html += '<div class="hint">在浏览器面板「本站」→ 高级里一键运行（真实打开页面，只返回字段，不调用模型）；这里可以查看和删除。</div>';
+            html += '<div class="hint">点 ▶ 真实打开页面，只返回字段（不调用模型），作用于当前浏览器标签。</div>';
             for (var ci = 0; ci < cols.length; ci++) {
               var col = cols[ci];
               var keys = col.list.fields.map(function (f) { return f.key; }).join('/');
@@ -572,7 +868,10 @@
               html += '<div class="row">' +
                 '<div class="main"><div class="text">' + esc(col.name) + '</div>' +
                 '<div class="meta">列表取 ' + esc(keys) + esc(dkeys) + ' · 用过 ' + col.uses + ' 次' + state2 + '</div></div>' +
-                '<div class="acts"><button data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">✕</button></div></div>';
+                '<div class="acts">' +
+                  '<button data-collect-run="' + esc(col.id) + '" title="运行快捷读取：真实打开页面，只返回字段（不调用模型）">▶</button>' +
+                  '<button data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">✕</button>' +
+                '</div></div>';
             }
           }
 
@@ -738,10 +1037,31 @@
           renderDetail();
         }
 
+        function applyFocusSite(name) {
+          if (!name || !state.overview) return false;
+          var target = state.overview.sites.filter(function (s) { return s.site === name; })[0];
+          if (!target) return false;
+          state.siteFilter = target.siteEnabled === false ? 'unfav' : 'fav';
+          state.sel = { kind: 'site', origin: target.origin };
+          state.view = null;
+          state.editingNoteId = '';
+          state.noteEditDraft = '';
+          state.historyNoteId = '';
+          state.wfDraft = null;
+          state.wfHistoryId = '';
+          state.error = '';
+          return true;
+        }
+
         function refresh() {
           return req('memory.overview')
             .then(function (res) {
               state.overview = res;
+              var focus = res.focusSite || state.pendingFocusSite;
+              if (focus) {
+                state.pendingFocusSite = '';
+                if (applyFocusSite(focus)) { render(); return; }
+              }
               if (state.sel && state.sel.kind === 'site') {
                 var still = res.sites.some(function (s) { return s.origin === state.sel.origin; });
                 if (!still) state.sel = null;
@@ -760,8 +1080,139 @@
           refreshTimer = setTimeout(function () { refreshTimer = null; refresh(); }, 200);
         }
 
+        function startRecipeRun() {
+          var v = state.view;
+          if (!v || v.kind !== 'recipe-run' || v.busy) return;
+          var box = detail.querySelector('.view-box');
+          if (box) {
+            var vals = box.querySelectorAll('.run-val[data-token]');
+            for (var i = 0; i < vals.length; i++) {
+              v.values[vals[i].getAttribute('data-token')] = vals[i].value;
+            }
+            var files = box.querySelectorAll('.run-file[data-step]');
+            for (var f = 0; f < files.length; f++) {
+              v.values['file:' + files[f].getAttribute('data-step')] = files[f].value;
+            }
+          }
+          v.busy = true;
+          v.done = false;
+          v.log = [];
+          v.gaps = [];
+          v.failedStep = 0;
+          v.error = '';
+          state.error = '';
+          render();
+          req('recipes.run', { id: v.recipeId, values: v.values })
+            .then(function (res) {
+              v.busy = false;
+              v.done = true;
+              v.log = (res && res.log) || [];
+              v.gaps = (res && res.gaps) || [];
+              v.failedStep = (res && res.failedStep) || 0;
+              v.error = (res && res.error) || '';
+              if (res && res.missing) {
+                v.error = '还缺参数：' + res.missing.map(function (m) {
+                  return String(m).replace(/[{}]/g, '');
+                }).join('、');
+              }
+              return refresh();
+            })
+            .catch(function (err) {
+              v.busy = false;
+              v.done = true;
+              v.error = (err && err.message) || String(err);
+              render();
+            });
+        }
+
+        function saveRecipeEdit() {
+          var v = state.view;
+          if (!v || v.kind !== 'recipe-edit' || !v.recipe) return;
+          var ed = v.recipe;
+          var box = detail.querySelector('.view-box');
+          if (box) {
+            var nameEl = box.querySelector('.re-name');
+            if (nameEl) ed.name = nameEl.value;
+            var rows = box.querySelectorAll('.re-step');
+            for (var i = 0; i < rows.length; i++) {
+              var row = rows[i];
+              var idx = Number(row.getAttribute('data-step'));
+              var st = ed.steps[idx];
+              if (!st) continue;
+              var tgtEl = row.querySelector('.re-target');
+              var valEl = row.querySelector('.re-value');
+              var expEl = row.querySelector('.re-expect');
+              if (tgtEl) st.target = tgtEl.value.trim();
+              if (valEl) st.value = valEl.value;
+              if (expEl) st.expect = expEl.value;
+            }
+          }
+          var steps = ed.steps
+            .filter(function (s) { return s.target; })
+            .map(function (s) {
+              var out = { kind: s.kind, target: s.target };
+              if (s.kind === 'fill' || s.kind === 'select') out.value = s.value || '';
+              if (s.expect) out.expect = s.expect;
+              return out;
+            });
+          req('recipes.update', { id: v.recipeId, name: ed.name, steps: steps })
+            .then(function (res) {
+              if (res && res.ok) {
+                state.view = null;
+                return refresh();
+              }
+              fail((res && res.error) || '保存失败');
+            })
+            .catch(fail);
+        }
+
+        function startCollectionRun() {
+          var v = state.view;
+          var site = selectedSite();
+          if (!v || v.kind !== 'collection-run' || !site) return;
+          var col = collectionOf(site, v.collectionId);
+          if (!col) return;
+          var values = {};
+          var box = detail.querySelector('.view-box');
+          if (box) {
+            var ins = box.querySelectorAll('.collect-val[data-param]');
+            for (var i = 0; i < ins.length; i++) {
+              values[ins[i].getAttribute('data-param')] = ins[i].value;
+            }
+          }
+          v.values = values;
+          v.prompt = false;
+          v.busy = true;
+          v.done = false;
+          v.result = null;
+          v.error = '';
+          state.error = '';
+          render();
+          req('collections.run', { id: col.id, values: values })
+            .then(function (res) {
+              v.busy = false;
+              v.done = true;
+              v.result = res || {};
+              v.error = res && res.ok === false ? (res.error || '采集失败') : '';
+              return refresh();
+            })
+            .catch(function (err) {
+              v.busy = false;
+              v.done = true;
+              v.result = null;
+              v.error = (err && err.message) || String(err);
+              render();
+            });
+        }
+
         // ── events ──
         side.addEventListener('click', function (e) {
+          var filterBtn = e.target.closest ? e.target.closest('[data-site-filter]') : null;
+          if (filterBtn) {
+            state.siteFilter = filterBtn.getAttribute('data-site-filter') || 'fav';
+            renderSide();
+            return;
+          }
           var siteBtn = e.target.closest ? e.target.closest('[data-site]') : null;
           if (siteBtn) {
             state.sel = { kind: 'site', origin: siteBtn.getAttribute('data-site') };
@@ -770,6 +1221,7 @@
             state.historyNoteId = '';
             state.wfDraft = null;
             state.wfHistoryId = '';
+            state.view = null;
             state.error = '';
             render();
             return;
@@ -782,6 +1234,7 @@
             state.editingNoteId = '';
             state.noteEditDraft = '';
             state.historyNoteId = '';
+            state.view = null;
             state.error = '';
             render();
             return;
@@ -798,6 +1251,117 @@
         detail.addEventListener('click', function (e) {
           var t = e.target;
           var btn;
+          var siteOfView = selectedSite();
+
+          // ── ported site-experience views (run / edit / history / pages) ──
+          if ((btn = t.closest ? t.closest('[data-view-close]') : null)) {
+            state.view = null;
+            state.error = '';
+            render();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-open-page]') : null)) {
+            req('sites.openPage', { url: btn.getAttribute('data-open-page') }).catch(fail);
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-fav-site]') : null)) {
+            if (!siteOfView) return;
+            req('favorites.toggle', { url: siteOfView.origin }).then(refresh).catch(fail);
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-recipe-run]') : null)) {
+            var rr = siteOfView && recipeOf(siteOfView, btn.getAttribute('data-recipe-run'));
+            if (!rr) return;
+            state.view = {
+              origin: siteOfView.origin,
+              kind: 'recipe-run',
+              recipeId: rr.id,
+              snapshot: rr,
+              values: {},
+              busy: false,
+              done: false,
+              log: [],
+              gaps: [],
+              failedStep: 0,
+              error: '',
+            };
+            state.error = '';
+            render();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-recipe-edit]') : null)) {
+            var re = siteOfView && recipeOf(siteOfView, btn.getAttribute('data-recipe-edit'));
+            if (!re) return;
+            state.view = {
+              origin: siteOfView.origin,
+              kind: 'recipe-edit',
+              recipeId: re.id,
+              recipe: {
+                name: re.name,
+                lastError: re.lastError || null,
+                steps: re.steps.map(function (s) {
+                  return { kind: s.kind, target: s.target, value: s.value || '', expect: s.expect || '' };
+                }),
+              },
+            };
+            state.error = '';
+            render();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-recipe-history]') : null)) {
+            if (!siteOfView) return;
+            state.view = {
+              origin: siteOfView.origin,
+              kind: 'recipe-history',
+              recipeId: btn.getAttribute('data-recipe-history'),
+            };
+            state.error = '';
+            render();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-recipe-restore]') : null)) {
+            if (!state.view || state.view.kind !== 'recipe-history') return;
+            var histId = state.view.recipeId;
+            req('recipes.restore', {
+              id: histId,
+              at: Number(btn.getAttribute('data-recipe-restore')),
+            }).then(function () { return refresh(); }).catch(fail);
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-recipe-save]') : null)) {
+            saveRecipeEdit();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-collect-run]') : null)) {
+            var colId = btn.getAttribute('data-collect-run');
+            var colPick = siteOfView && collectionOf(siteOfView, colId);
+            if (!siteOfView || !colPick) return;
+            var colParams = colPick.params || [];
+            state.view = {
+              origin: siteOfView.origin,
+              kind: 'collection-run',
+              collectionId: colId,
+              params: colParams,
+              values: {},
+              prompt: colParams.length > 0,
+              busy: false,
+              done: false,
+              result: null,
+              error: '',
+            };
+            state.error = '';
+            render();
+            if (!colParams.length) startCollectionRun();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-collect-go]') : null)) {
+            startCollectionRun();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-run-go]') : null)) {
+            startRecipeRun();
+            return;
+          }
 
           // ── notes ──
           if ((btn = t.closest ? t.closest('[data-recipe-del]') : null)) {
@@ -950,6 +1514,35 @@
             state.noteEditDraft = el.value;
             return;
           }
+          if (state.view) {
+            var v = state.view;
+            if (v.kind === 'recipe-run') {
+              if (el.classList.contains('run-val') && el.hasAttribute('data-token')) {
+                v.values[el.getAttribute('data-token')] = el.value;
+              } else if (el.classList.contains('run-file') && el.hasAttribute('data-step')) {
+                v.values['file:' + el.getAttribute('data-step')] = el.value;
+              }
+              return;
+            }
+            if (v.kind === 'collection-run') {
+              if (el.classList.contains('collect-val') && el.hasAttribute('data-param')) {
+                v.values[el.getAttribute('data-param')] = el.value;
+              }
+              return;
+            }
+            if (v.kind === 'recipe-edit' && v.recipe) {
+              if (el.classList.contains('re-name')) { v.recipe.name = el.value; return; }
+              var reRow = el.closest ? el.closest('.re-step') : null;
+              if (!reRow) return;
+              var reIdx = Number(reRow.getAttribute('data-step'));
+              var reSt = v.recipe.steps[reIdx];
+              if (!reSt) return;
+              if (el.classList.contains('re-target')) reSt.target = el.value;
+              else if (el.classList.contains('re-value')) reSt.value = el.value;
+              else if (el.classList.contains('re-expect')) reSt.expect = el.value;
+              return;
+            }
+          }
           if (!state.wfDraft) return;
           if (el.id === 'wf-name') { state.wfDraft.name = el.value; return; }
           var row = el.closest ? el.closest('.wf-step') : null;
@@ -998,6 +1591,16 @@
         window.piSDK.onMessage(function (msg) {
           if (!msg || !msg.event) return;
           if (msg.tabId && window.piSDK.tabId && msg.tabId !== window.piSDK.tabId) return;
+          if (msg.event === 'ui.focusSite' && msg.data && msg.data.site) {
+            state.pendingFocusSite = String(msg.data.site);
+            if (state.overview && applyFocusSite(state.pendingFocusSite)) {
+              state.pendingFocusSite = '';
+              render();
+            } else {
+              refresh();
+            }
+            return;
+          }
           if (
             msg.event === 'ui.siteMemoryChanged' ||
             msg.event === 'ui.siteRunsChanged' ||

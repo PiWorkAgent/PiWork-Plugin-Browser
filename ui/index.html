@@ -164,10 +164,6 @@
       overflow: hidden;
     }
     #omnibox[hidden] { display: none; }
-    /* Tools are the same dropdown with different content: a bit taller, and
-       without the navigation footer (private mode / clear history). */
-    #omnibox.tools { max-height: min(480px, 62vh); }
-    #omnibox.tools #omni-foot { display: none; }
     #omni-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0; }
     .sec {
       padding: 5px 12px 3px;
@@ -439,7 +435,6 @@
     }
     #memory-banner button:hover { background: hsl(var(--accent, 221 19% 17%)); }
     #memory-banner button.on { border-color: hsl(var(--ring, 218 100% 65%)); color: hsl(var(--ring, 218 100% 65%)); }
-    #toolbar #btn-tools { width: auto; padding: 0 8px; font-size: 12px; font-weight: 500; }
 
     /* Anti-bot challenge strip. In the document FLOW above #page-slot: the
        engine view covers that region, so any overlay drawn here would be
@@ -686,16 +681,7 @@
       color: hsl(var(--muted-foreground, 217 9% 59%));
     }
 
-    /* ── 本站经验 redesign: toolbar button, memory banner, drawer ── */
-    #toolbar #btn-tools {
-      width: auto;
-      padding: 0 10px;
-      font-size: 12px;
-      font-weight: 500;
-      border-radius: 6px;
-    }
-    #toolbar #btn-tools.on { background: hsl(var(--accent, 221 19% 17%)); color: hsl(var(--foreground, 220 21% 92%)); }
-
+    /* ── 本站经验: memory banner ── */
     .ui-btn {
       display: inline-flex;
       align-items: center;
@@ -1054,7 +1040,6 @@
     <button id="btn-forward" title="前进" aria-label="前进"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
     <button id="btn-reload" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button>
     <button id="btn-star" title="收藏此页" aria-label="收藏此页" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></button>
-    <button id="btn-tools" title="本站经验：这个网站的记忆、快捷操作" aria-label="本站经验">本站</button>
     <button id="btn-imt" title="整页工具：翻译 · 朗读 · 解释 · 分析 · 存正文" aria-label="整页工具" aria-expanded="false" aria-controls="imt-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg><svg class="imt-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <input id="url" type="text" spellcheck="false" placeholder="输入网址,回车打开" autocomplete="off" />
     <span id="url-loading" hidden title="正在加载…"><span class="spinner"></span></span>
@@ -1135,7 +1120,6 @@
       var omnibox = document.getElementById('omnibox');
       var list = document.getElementById('omni-list');
       var btnStar = document.getElementById('btn-star');
-      var btnTools = document.getElementById('btn-tools');
       var pageSlot = document.getElementById('page-slot');
       var challengeBar = document.getElementById('challenge-bar');
       var challengeText = document.getElementById('challenge-text');
@@ -1599,34 +1583,12 @@
         site: '',               // registrable domain on screen
         siteTrusted: false,     // this site is favorited → AI may learn it automatically
         notices: [],            // transient ("已记住" / "已存为快捷操作") notices
-        authOpen: true,
-        advOpen: false,         // advanced (reads / workflow / run ledger) fold
         siteFavoriteCount: 0,
         private: false,
         selPopup: true,
         favorites: [],   // last omnibox.search answer
         history: [],
-        toolsOpen: false, // the site-assets page, not the address dropdown
-        recipes: [],     // recorded operations for the CURRENT site
-        recipeSite: '',  // registrable domain those recipes belong to
-        recipeOrigin: '',
-        recipeOpen: true,   // recipes stay folded: they are assets, not addresses
-        collections: [], // deterministic reading recipes for the CURRENT site
-        collectOpen: true,  // same for collections; the header carries the count
-        collectView: null, // {id, busy, result, error} while running/showing one
-        sitePages: [],   // pages known for the current site (visited / recorded)
-        memory: [],      // long-term notes for the CURRENT site
-        memorySite: '',
-        memoryOrigin: '',
-        runs: [],        // recent browser_act runs for the CURRENT site
-        memEditId: '',   // note being edited inline
-        memHistoryId: '', // note whose revisions are open
-        memDraft: '',    // add-field text, kept across re-renders
-        memError: '',    // last write failure, shown under the section
-        editing: null,   // recipe being edited in the dropdown
-        recipeHistoryId: '', // recipe whose revisions are open
-        running: null,   // recipe being test-run (executes for real)
-        active: -1,      // highlighted row across both sections
+        active: -1,      // highlighted row in the address dropdown
         tabs: [],        // this conversation's tabs (mirror of the backend)
         tabsKey: '',     // last applied tabs payload (dedupes duplicate pushes)
         loading: false,  // engine is loading (spinner in the toolbar)
@@ -1670,10 +1632,6 @@
         // textContent here would erase the icon.
         btnStar.classList.toggle('on', state.favorited);
         btnStar.setAttribute('aria-pressed', state.favorited ? 'true' : 'false');
-        // 「本站」 stays available on every web page: on an unfavorited site it
-        // explains that favoriting is what turns memory on.
-        btnTools.hidden = !usable;
-        if (!usable && state.toolsOpen) closeOmnibox();
         btnStar.title = state.favorited
           ? '取消收藏本页（取消后 AI 不再自动记住本站）'
           : '收藏此页（收藏后 AI 会自动记住这个网站的用法）';
@@ -1828,25 +1786,13 @@
       function openOmnibox() {
         if (omnibox.hidden) {
           omnibox.hidden = false;
-          omnibox.classList.toggle('tools', !!state.toolsOpen);
-          btnTools.classList.toggle('on', !!state.toolsOpen);
           refreshList();
         }
       }
 
       function closeOmnibox() {
         omnibox.hidden = true;
-        omnibox.classList.remove('tools');
-        btnTools.classList.remove('on');
-        state.toolsOpen = false;
         state.active = -1;
-        // A test run is a VIEW inside the dropdown, not a mode: closing the
-        // dropdown ends it. Leaving it behind replaced the list with the old
-        // run report the next time the address bar was clicked — favorites and
-        // history looked "gone". The recipe's health is already saved.
-        state.running = null;
-        state.recipeHistoryId = '';
-        state.collectView = null;
         disarmClear();
       }
 
@@ -1871,243 +1817,10 @@
             setActive(state.active);
           })
           .catch(function () {});
-        // Only the tools page consumes these; typing an address should not
-        // fire four extra IPC calls.
-        if (state.toolsOpen) {
-                // Recipes belong to the site on screen, so they are fetched alongside
-        // and filtered here — the omnibox query itself is about addresses.
-        window.piSDK.request('recipes.list', { url: state.url })
-          .then(function (rr) {
-            if (wantedUrl !== state.url) return;
-            state.recipes = (rr && rr.recipes) || [];
-            state.recipeSite = (rr && rr.site) || '';
-            state.recipeOrigin = (rr && rr.origin) || '';
-            renderList();
-          })
-          .catch(function () {});
-        // Site memory is the user's own writing for this site; like recipes it
-        // is keyed to the page on screen, not to the address query.
-        window.piSDK.request('siteMemory.list', { url: state.url })
-          .then(function (mr) {
-            if (wantedUrl !== state.url) return;
-            state.memory = (mr && mr.notes) || [];
-            state.memorySite = (mr && mr.site) || '';
-            state.memoryOrigin = (mr && mr.origin) || '';
-            if (mr) {
-              state.siteTrusted = mr.siteEnabled !== false && mr.siteTrusted !== false;
-            }
-            renderList();
-          })
-          .catch(function () {});
-        // The run ledger is what makes a failure explainable, so it loads with
-        // the notes rather than behind another click.
-        window.piSDK.request('siteMemory.runs', { url: state.url })
-          .then(function (rr) {
-            if (wantedUrl !== state.url) return;
-            state.runs = (rr && rr.runs) || [];
-            renderList();
-          })
-          .catch(function () {});
-        // Deterministic reading recipes for the site on screen.
-        window.piSDK.request('collections.list', { url: state.url })
-          .then(function (cr) {
-            if (wantedUrl !== state.url) return;
-            state.collections = (cr && cr.collections) || [];
-            renderList();
-          })
-          .catch(function () {});
-        window.piSDK.request('sitePages.list', { url: state.url })
-          .then(function (pr) {
-            if (wantedUrl !== state.url) return;
-            state.sitePages = (pr && pr.pages) || [];
-            renderList();
-          })
-          .catch(function () {});
-        }
         return pending;
       }
 
-      /** alt(a || b || c) → "a …" — the fallbacks are noise in a preview. */
-      function prettyTarget(t) {
-        var m = /^alt\(([\s\S]*)\)$/.exec(String(t || ''));
-        if (!m) return String(t || '');
-        var parts = m[1].split('||').map(function (s) { return s.trim(); }).filter(Boolean);
-        if (parts.length <= 1) return parts[0] || String(t || '');
-        return parts[0] + ' …';
-      }
-
-      /**
-       * The test-run view. It shows the steps BEFORE running them, because
-       * this really executes: a recipe that posts or orders would do exactly
-       * that. Parameters and file paths are the only things the user supplies.
-       */
-      function runHtml() {
-        var rn = state.running;
-        var rec = rn.snapshot || null;
-        var i;
-        for (i = 0; i < state.recipes.length; i++) {
-          if (state.recipes[i].id === rn.id) { rec = state.recipes[i]; break; }
-        }
-        if (!rec) {
-          // Deleted in another panel while this view was open: say so, and
-          // leave a way back to the list.
-          return (
-            '<div class="sec">运行配方</div>' +
-            '<div class="empty">这条配方已经不在了</div>' +
-            '<div class="re-actions"><button class="run-cancel">关闭</button></div>'
-          );
-        }
-
-        var bad = rec.lastError ? rec.lastError.step : 0;
-        var steps = '';
-        var tokens = [];
-        for (i = 0; i < rec.steps.length; i++) {
-          var st = rec.steps[i];
-          var found = String(st.value || '').match(/\{\{\d+\}\}/g) || [];
-          for (var k = 0; k < found.length; k++) {
-            if (tokens.indexOf(found[k]) === -1) tokens.push(found[k]);
-          }
-          steps +=
-            '<div class="run-step' + (bad === i + 1 ? ' bad' : '') + '">' +
-              '<span class="re-kind">' + esc(st.kind) + '</span>' +
-              '<span class="run-t">' + esc(prettyTarget(st.target)) + '</span>' +
-              (st.kind === 'upload'
-                ? '<input class="run-file" data-step="' + i + '" placeholder="本地文件绝对路径" value="' +
-                    esc(rn.values['file:' + i] || '') + '">'
-                : '') +
-            '</div>';
-        }
-
-        var params = '';
-        for (i = 0; i < tokens.length; i++) {
-          params +=
-            '<label class="re-name-label">参数 ' + esc(tokens[i].replace(/[{}]/g, '')) +
-              '<input class="run-val" data-token="' + esc(tokens[i]) + '" value="' +
-                esc(rn.values[tokens[i]] || '') + '">' +
-            '</label>';
-        }
-
-        var out = '';
-        if (rn.busy) {
-          out = '<div class="run-head">正在运行…</div>';
-        } else if (rn.done) {
-          if (rn.failedStep) {
-            out += '<div class="run-head bad">第 ' + rn.failedStep + ' 步失败：' + esc(rn.error || '') + '</div>';
-          } else if (rn.error) {
-            out += '<div class="run-head bad">' + esc(rn.error) + '</div>';
-          } else {
-            out += '<div class="run-head">✓ 跑完了 ' + rn.log.length + ' 步</div>';
-          }
-          for (i = 0; i < rn.log.length; i++) out += '<div class="line">' + esc(rn.log[i]) + '</div>';
-          for (i = 0; i < rn.gaps.length; i++) out += '<div class="line">⚠ ' + esc(rn.gaps[i]) + '</div>';
-          out = '<div class="run-out">' + out + '</div>';
-        }
-
-        return (
-          '<div class="sec">运行配方</div>' +
-          '<div class="recipe-run" data-id="' + esc(rec.id) + '">' +
-            '<div class="run-title">' + esc(rec.name) + ' · ' + rec.steps.length + ' 步</div>' +
-            '<div class="run-tip">会真的执行每一步——发消息、提交表单、下单这类操作会真的发生。</div>' +
-            '<div class="run-steps">' + steps + '</div>' +
-            params +
-            '<div class="re-actions">' +
-              '<button class="re-save run-go"' + (rn.busy ? ' disabled' : '') + '>' +
-                (rn.done ? '再运行' : '运行') +
-              '</button>' +
-              '<button class="run-cancel">' + (rn.done ? '关闭' : '取消') + '</button>' +
-            '</div>' +
-            out +
-          '</div>'
-        );
-      }
-
-      /**
-       * The collection result view. Data, not navigation: it shows only the
-       * fields the recipe asked for, because that is all the runner returned.
-       */
-      function collectHtml() {
-        var cv = state.collectView;
-        var col = state.collections.filter(function (c) { return c.id === cv.id; })[0] || null;
-        var head = '<div class="sec">🧲 采集' + (col ? ' · ' + esc(col.name) : '') + '</div>';
-        var params = cv.params || (col && col.params) || [];
-        var paramForm = '';
-        if (params.length) {
-          paramForm = '<div class="run-tip">这条配方需要参数，填好再运行——会真实打开页面，只读取字段。</div>';
-          for (var pi = 0; pi < params.length; pi++) {
-            var pv = String((cv.values && cv.values[params[pi]]) || '');
-            paramForm +=
-              '<label class="re-name-label">' + esc(params[pi]) +
-                '<input class="run-val collect-val" data-param="' + esc(params[pi]) + '" value="' + esc(pv) + '">' +
-              '</label>';
-          }
-        }
-        var actions = function (label) {
-          return '<div class="re-actions">' +
-            (params.length
-              ? '<button class="re-save collect-go"' + (cv.busy ? ' disabled' : '') + '>' + label + '</button>'
-              : '') +
-            '<button class="collect-close">' + (cv.done ? '关闭' : '取消') + '</button>' +
-          '</div>';
-        };
-        if (cv.busy) {
-          return head +
-            '<div class="recipe-run"><div class="run-head">正在运行：会真实打开页面并只读取字段…</div>' +
-            '<div class="re-actions"><button class="collect-close">关闭</button></div></div>';
-        }
-        if (cv.prompt) {
-          return head +
-            '<div class="recipe-run">' + paramForm +
-            actions('运行') + '</div>';
-        }
-        var out = '<div class="recipe-run">';
-        if (cv.error) {
-          out += '<div class="run-head bad">' + esc(cv.error) + '</div>';
-        } else {
-          var res = cv.result || {};
-          var items = res.list || [];
-          out += '<div class="run-head">✓ ' + items.length + ' 条 · ' +
-            ((res.ms || 0) / 1000).toFixed(1) + 's（只返回字段，没有页面快照）</div>';
-          out += '<div class="run-out">';
-          for (var i = 0; i < items.length; i++) {
-            var parts = [];
-            for (var k in items[i]) {
-              if (!Object.prototype.hasOwnProperty.call(items[i], k)) continue;
-              var v = String(items[i][k] || '');
-              if (v) parts.push(k + ': ' + (v.length > 120 ? v.slice(0, 120) + '…' : v));
-            }
-            out += '<div class="line">' + (i + 1) + '. ' + esc(parts.join(' · ')) + '</div>';
-          }
-          var details = res.details || [];
-          if (details.length) {
-            out += '<div class="line" style="margin-top:6px">详情：</div>';
-            for (var d = 0; d < details.length; d++) {
-              out += '<div class="line">- ' + esc(details[d].url || '') + '</div>';
-              var fields = details[d].fields || {};
-              for (var fk in fields) {
-                if (!Object.prototype.hasOwnProperty.call(fields, fk)) continue;
-                var fv = String(fields[fk] || '');
-                if (fv) {
-                  out += '<div class="line">&nbsp;&nbsp;' + esc(fk) + ': ' +
-                    esc(fv.length > 200 ? fv.slice(0, 200) + '…' : fv) + '</div>';
-                }
-              }
-            }
-          }
-          out += '</div>';
-        }
-        out += paramForm + actions('再运行') + '</div>';
-        return head + out;
-      }
-
-      // The address dropdown is for navigation only: favorites, history and
-      // the search box. Site assets (memory / recipes / collections) live on
-      // their own page, opened from the toolbar's ⚡ button.
       function renderList() {
-        omnibox.classList.toggle('tools', !!state.toolsOpen);
-        if (state.toolsOpen) {
-          renderSite();
-          return;
-        }
         var rows = [];
         var i;
         if (state.favorites.length) {
@@ -2127,349 +1840,6 @@
             (queryOf() ? '没有匹配的收藏或历史记录' : '收藏和历史记录会出现在这里') +
             '</div>');
         }
-        list.innerHTML = rows.join('');
-      }
-
-      function renderSite() {
-        var rows = [];
-        var i;
-
-        // A collection run takes over the dropdown: it is a read with a result,
-        // not a navigation list.
-        if (state.collectView) {
-          rows.push(collectHtml());
-          list.innerHTML = rows.join('');
-          return;
-        }
-        // Recipe revision history replaces the list, like the editor does: a
-        // manual selector fix is exactly the change people need to undo.
-        if (state.recipeHistoryId) {
-          var histRec = state.recipes.filter(function (r) { return r.id === state.recipeHistoryId; })[0] || null;
-          rows.push('<div class="sec">配方修订历史' + (histRec ? ' · ' + esc(histRec.name) : '') + '</div>');
-          if (!histRec) {
-            rows.push('<div class="empty">这条配方已经不在了</div>');
-          } else {
-            var histRevs = (histRec.revisions || []).slice().reverse();
-            if (!histRevs.length) {
-              rows.push('<div class="empty">还没有历史记录——手动编辑配方后才会留下</div>');
-            }
-            for (i = 0; i < histRevs.length; i++) {
-              var hrev = histRevs[i];
-              rows.push(
-                '<div class="hist-row">' +
-                  '<span class="hist-when">' + esc(whenLabel(hrev.at)) + '</span>' +
-                  '<span class="hist-meta">' + esc(hrev.name || '（无名称）') + ' · ' + hrev.steps.length + ' 步</span>' +
-                  '<button class="row-x" data-recipe-restore="' + hrev.at + '" title="恢复到这一版">↺</button>' +
-                '</div>'
-              );
-            }
-          }
-          rows.push('<div class="re-actions"><button class="hist-close">关闭</button></div>');
-          list.innerHTML = rows.join('');
-          return;
-        }
-
-        // Editing replaces the list: selectors are text, and a text field is
-        // the honest editor for them.
-        if (state.editing) {
-          var ed = state.editing;
-          rows.push('<div class="sec">编辑配方</div>');
-          // Say WHY it broke, not just that it did: a red banner naming the
-          // step is the difference between fixing it and guessing.
-          if (ed.lastError) {
-            rows.push(
-              '<div class="re-warn">上次运行在第 ' + ed.lastError.step + ' 步失败：' +
-                esc(ed.lastError.message || '（没有记录原因）') +
-              '</div>'
-            );
-          }
-          var stepHtml = '';
-          for (i = 0; i < ed.steps.length; i++) {
-            var st = ed.steps[i];
-            var hasValue = st.kind === 'fill' || st.kind === 'select';
-            var bad = ed.lastError && ed.lastError.step === i + 1;
-            stepHtml +=
-              '<div class="re-step' + (bad ? ' bad' : '') + '" data-kind="' + esc(st.kind) + '">' +
-                '<span class="re-kind">' + esc(st.kind) + '</span>' +
-                '<input class="re-target" value="' + esc(st.target) + '" placeholder="目标: #id / [name=…] / role=… / text=…">' +
-                (hasValue ? '<input class="re-value" value="' + esc(st.value || '') + '" placeholder="值，如 {{1}}">' : '') +
-                '<input class="re-expect" value="' + esc(st.expect || '') + '" placeholder="预期（可空）">' +
-              '</div>';
-          }
-          rows.push(
-            '<div class="recipe-edit" data-id="' + esc(ed.id) + '">' +
-              '<label class="re-name-label">名称<input class="re-name" value="' + esc(ed.name) + '"></label>' +
-              '<div class="re-steps">' + stepHtml + '</div>' +
-              '<div class="re-actions"><button class="re-save">保存</button><button class="re-cancel">取消</button></div>' +
-            '</div>'
-          );
-          list.innerHTML = rows.join('');
-          return;
-        }
-
-        // A test run is the same steps the agent would run, executed by the
-        // user's hand: it shows the steps before running (they really happen)
-        // and reports each one afterwards.
-        if (state.running) {
-          rows.push(runHtml());
-          list.innerHTML = rows.join('');
-          return;
-        }
-
-        // ── Two states only: favorited = auto-learn; not favorited = first visit ──
-        if (!state.siteTrusted) {
-          rows.push(
-            '<div class="site-hero">' +
-              '<div class="site-hero-top">' +
-                '<div class="site-hero-title">' +
-                  '<div class="site-hero-name">' + esc(state.site || '当前网站') + '</div>' +
-                  '<div class="site-hero-sub">还没有收藏这个网站</div>' +
-                '</div>' +
-              '</div>' +
-              '<div class="site-hero-hint">收藏后，AI 会自动记住在这个网站操作成功时学到的有用事实和操作；不收藏就每次都当第一次来，AI 直接处理（不读不写记忆，也不用采集）。</div>' +
-              '<div class="mode-row"><button type="button" class="ui-btn primary" data-fav-site="1">★ 收藏这个网站</button></div>' +
-            '</div>',
-          );
-        } else {
-          rows.push(
-            '<div class="site-hero">' +
-              '<div class="site-hero-top">' +
-                '<div class="site-hero-title">' +
-                  '<div class="site-hero-name">' + esc(state.site || '当前网站') + '</div>' +
-                  '<div class="site-hero-sub">已收藏 · AI 会自动记住这个网站的用法</div>' +
-                '</div>' +
-              '</div>' +
-              '<div class="site-hero-hint">操作成功后自动记下有用的事实（顶部提示可撤销）；同一套操作第二次成功会自动存成快捷操作。记下的内容可以在这里修改或删除。</div>' +
-            '</div>',
-          );
-        }
-
-        // ── Pages known for this site (visited / recorded — not a crawl) ──
-        if (state.sitePages.length) {
-          rows.push(
-            '<div class="sec">🔗 去过的页面 · ' + state.sitePages.length + '</div>',
-          );
-          var shownPages = state.sitePages.slice(0, 8);
-          for (i = 0; i < shownPages.length; i++) {
-            var sp = shownPages[i];
-            var spSrc = (sp.sources || []).filter(function (x) { return x !== '浏览'; })[0] || '';
-            var spFrom = '';
-            if (sp.discoveredFrom) {
-              var fromPath = String(sp.discoveredFrom).replace(/^https?:\/\/[^/]+/, '') || '/';
-              spFrom = ' · 从 ' + fromPath + (sp.discoveredBy ? '（' + sp.discoveredBy + '）' : '') + '过去';
-            }
-            rows.push(
-              '<div class="recipe-row page-row" data-open-page="' + esc(sp.url) + '" role="button" tabindex="0" title="' + esc(sp.url) + '">' +
-                '<div class="row-main">' +
-                  '<div class="row-title">' + esc(sp.title || displayUrl(sp.url)) + '</div>' +
-                  '<div class="row-url">' + esc(displayUrl(sp.url)) + (spSrc ? ' · ' + esc(spSrc) : '') + esc(spFrom) + '</div>' +
-                '</div>' +
-                '<span class="row-side">打开 ›</span>' +
-              '</div>',
-            );
-          }
-          if (state.sitePages.length > shownPages.length) {
-            rows.push('<div class="recipe-note">还有 ' + (state.sitePages.length - shownPages.length) + ' 个页面未列出（可让 AI 用 browser_site_pages 查询或搜索）。</div>');
-          }
-        }
-
-        // ── 这个网站的记忆 ──
-        if (state.siteTrusted && (state.memoryOrigin || state.memory.length)) {
-          rows.push(
-            '<div class="sec">🧠 这个网站的记忆' + (state.memorySite ? ' · ' + esc(state.memorySite) : '') +
-              (state.memory.length ? ' · ' + state.memory.length + ' 条' : '') +
-            '</div>',
-          );
-          var suspectNotes = state.memory.filter(function (n) { return !!n.suspect; });
-          var regularNotes = state.memory.filter(function (n) { return !n.suspect; });
-          if (suspectNotes.length) {
-            rows.push('<div class="sec mem-sub-sec">已暂停 · ' + suspectNotes.length + ' · 页面和它不符，等你核对</div>');
-            for (i = 0; i < suspectNotes.length; i++) {
-              (function (sn) {
-                rows.push(
-                  '<div class="mem-row suspect">' +
-                    '<div class="mem-main">' +
-                      '<div class="mem-text">' + esc(sn.text) + '</div>' +
-                      '<div class="mem-reason"><span class="tag bad">已暂停 · 页面和它不符</span>' + esc(sn.suspect.reason) + '</div>' +
-                    '</div>' +
-                    '<button class="row-x" data-mem-resolve="' + esc(sn.id) + '" title="我核对过页面，这条仍然正确：恢复">✓</button>' +
-                    '<button class="row-x" data-mem-del="' + esc(sn.id) + '" title="删除这条记忆">✕</button>' +
-                  '</div>'
-                );
-              })(suspectNotes[i]);
-            }
-          }
-          for (i = 0; i < regularNotes.length; i++) {
-            var note = regularNotes[i];
-            if (state.memHistoryId === note.id) {
-              var revs = (note.revisions || []).slice().reverse();
-              var hist =
-                '<div class="mem-history" data-mem-hist-id="' + esc(note.id) + '">' +
-                  '<div class="mem-hist-title">修订历史 · ' + esc(note.text.slice(0, 24)) + '</div>';
-              if (!revs.length) hist += '<div class="mem-hist-empty">还没有历史记录</div>';
-              for (var h = 0; h < revs.length; h++) {
-                var rev = revs[h];
-                hist +=
-                  '<div class="mem-hist-row">' +
-                    '<span class="mem-hist-when">' + esc(whenLabel(rev.at)) + '</span>' +
-                    '<span class="mem-hist-by">' + (rev.by === 'agent' ? 'AI' : '你') + '</span>' +
-                    '<span class="mem-hist-text">' + esc(rev.text) + '</span>' +
-                    '<button class="row-x" data-mem-restore="' + rev.at + '" title="恢复到这一版">↺</button>' +
-                  '</div>';
-              }
-              hist += '<div class="re-actions"><button class="mem-hist-close">关闭</button></div></div>';
-              rows.push(hist);
-              continue;
-            }
-            if (state.memEditId === note.id) {
-              rows.push(
-                '<div class="mem-add" data-mem-edit-id="' + esc(note.id) + '">' +
-                  '<input class="mem-input mem-edit-input" value="' + esc(note.text) + '">' +
-                  '<button class="mem-edit-save">保存</button>' +
-                  '<button class="mem-cancel">取消</button>' +
-                '</div>'
-              );
-              continue;
-            }
-            var off = note.enabled === false;
-            rows.push(
-              '<div class="mem-row' + (off ? ' off' : '') + '">' +
-                '<div class="mem-main">' +
-                  '<div class="mem-text">' + esc(note.text) + '</div>' +
-                  '<div class="mem-sub"><span class="tag ' + (note.by === 'agent' ? 'ai' : 'user') + '">' + (note.by === 'agent' ? 'AI 记的' : '你记的') + '</span>' +
-                    (off ? '<span class="tag muted">已停用</span>' : '') +
-                    (note.origin && state.memoryOrigin && note.origin !== state.memoryOrigin
-                      ? '<span class="tag muted" title="' + esc(note.origin) + '">' + esc(String(note.origin).replace(/^https?:\/\//, '')) + '</span>'
-                      : '') +
-                    (note.path && note.path !== '/'
-                      ? '<span class="tag muted" title="' + esc((note.origin || '') + note.path) + '">' + esc(note.path.length > 24 ? '…' + note.path.slice(-23) : note.path) + '</span>'
-                      : '') +
-                  '</div>' +
-                '</div>' +
-                '<button class="row-x" data-mem-toggle="' + esc(note.id) + '" title="' +
-                  (off ? '启用：AI 打开本站时会看到' : '停用：暂时不再提供给 AI') + '">' +
-                  (off ? '▶' : '⏸') +
-                '</button>' +
-                '<button class="row-x" data-mem-history="' + esc(note.id) + '" title="修订历史（可恢复）">↺</button>' +
-                '<button class="row-x" data-mem-edit="' + esc(note.id) + '" title="编辑">✎</button>' +
-                '<button class="row-x" data-mem-del="' + esc(note.id) + '" title="删除">✕</button>' +
-              '</div>'
-            );
-          }
-          rows.push(
-            '<div class="recipe-note">' +
-              'AI 打开本站时会先带上和当前页面最相关的几条；这是记忆，不是页面实时状态。' +
-            '</div>'
-          );
-          if (state.memError) rows.push('<div class="mem-err">' + esc(state.memError) + '</div>');
-        }
-
-        // ── 快捷操作 ──
-        if (state.siteTrusted && state.recipes.length) {
-          rows.push(
-            '<button type="button" class="sec sec-toggle" data-toggle-recipe="1" aria-expanded="' +
-              (state.recipeOpen ? 'true' : 'false') + '">' +
-              '<span>⚡ 快捷操作 · ' + state.recipes.length + '</span>' +
-              '<span class="sec-chev">' + (state.recipeOpen ? '▾' : '▸') + '</span>' +
-            '</button>'
-          );
-          if (state.recipeOpen) {
-            for (i = 0; i < state.recipes.length; i++) {
-              var rec = state.recipes[i];
-              var stale = rec.failures >= 2 ? ' · 已过时' : '';
-              var broke = rec.lastError ? ' · 上次第 ' + rec.lastError.step + ' 步失败' : '';
-              var host = rec.origin !== state.recipeOrigin ? esc(rec.origin.replace(/^https?:\/\//, '')) + ' · ' : '';
-              rows.push(
-                '<div class="recipe-row">' +
-                  '<div class="row-main">' +
-                    '<div class="row-title">' + esc(rec.name) + '</div>' +
-                    '<div class="row-url">' + host + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' + broke + stale + '</div>' +
-                  '</div>' +
-                  '<button class="row-x" data-run="' + esc(rec.id) + '" title="运行这条快捷操作（真的执行每一步）">▶</button>' +
-                  '<button class="row-x" data-recipe-history="' + esc(rec.id) + '" title="修订历史（可恢复）">↺</button>' +
-                  '<button class="row-x" data-edit="' + esc(rec.id) + '" title="' +
-                    (rec.failures >= 2 ? '修复这条快捷操作' : '编辑这条快捷操作') + '">✎</button>' +
-                  '<button class="row-x" data-recipe="' + esc(rec.id) + '" title="删除这条快捷操作">✕</button>' +
-                '</div>'
-              );
-            }
-            rows.push('<div class="recipe-note">同一个操作在本站成功做完两次后会自动存成快捷操作；你说“记住这个流程”时也会立刻保存。</div>');
-          }
-        }
-
-        if (state.siteTrusted && !state.memory.length && !state.recipes.length && !state.collections.length) {
-          rows.push('<div class="empty">这个网站还没有经验。让 AI 帮你在本站做事，操作成功后它会自动记下有用的事实。</div>');
-        }
-
-        // ── 高级：快捷读取 / 跨站流程 / 运行记录 ──
-        if (state.siteTrusted) {
-          rows.push(
-            '<button type="button" class="sec sec-toggle" data-toggle-adv="1" aria-expanded="' +
-              (state.advOpen ? 'true' : 'false') + '">' +
-              '<span>高级 · 快捷读取 / 跨站流程 / 运行记录' +
-                (state.collections.length ? ' · 读取 ' + state.collections.length : '') + '</span>' +
-              '<span class="sec-chev">' + (state.advOpen ? '▾' : '▸') + '</span>' +
-            '</button>'
-          );
-        }
-        if (state.siteTrusted && state.advOpen) {
-          if (state.collections.length) {
-            for (i = 0; i < state.collections.length; i++) {
-              var col = state.collections[i];
-              var cStale = col.failures >= 2 ? ' · 已过时' : '';
-              var cBroke = col.lastError ? ' · 上次失败' : '';
-              var spec = '列表取 ' + col.list.fields.map(function (f) { return f.key; }).join('/');
-              if (col.detail) {
-                spec += ' · 进 ' + col.detail.count + ' 条取 ' + col.detail.fields.map(function (f) { return f.key; }).join('/');
-              }
-              if (col.params && col.params.length) spec += ' · 参数 ' + col.params.join('/');
-              rows.push(
-                '<div class="recipe-row">' +
-                  '<div class="row-main">' +
-                    '<div class="row-title">' + esc(col.name) + '</div>' +
-                    '<div class="row-url">快捷读取 · ' + esc(spec) + cStale + cBroke +
-                      (col.lastOk ? ' · 上次成功 ' + esc(whenLabel(col.lastOk)) : '') + '</div>' +
-                  '</div>' +
-                  '<button class="row-x" data-collect-run="' + esc(col.id) + '" title="运行快捷读取：真实打开页面，只返回字段（不调用模型）">▶</button>' +
-                  '<button class="row-x" data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">✕</button>' +
-                '</div>'
-              );
-            }
-          }
-          var failedRuns = state.runs.filter(function (r) { return !r.ok; }).slice(0, 3);
-          if (failedRuns.length) {
-            rows.push('<div class="sec mem-sub-sec">最近失败的操作 · ' + (state.memorySite ? esc(state.memorySite) : '本站') + '</div>');
-            for (i = 0; i < failedRuns.length; i++) {
-              (function (run) {
-                var used = (run.injected || []).map(function (id) {
-                  var hit = state.memory.filter(function (n) { return n.id === id; })[0];
-                  return hit ? hit.text : id;
-                }).slice(0, 2).join('、');
-                rows.push(
-                  '<div class="run-fail">' +
-                    '<div class="rf-where">第 ' + run.failedStep + ' 步失败：' + esc(run.error || '（没有记录原因）') + '</div>' +
-                    '<div class="rf-meta">' + esc(whenLabel(run.at)) +
-                      (run.recipeName ? ' · 快捷操作「' + esc(run.recipeName) + '」' : ' · 临时操作') + '</div>' +
-                    '<div class="rf-meta">' + (used ? '当时带着记忆：' + esc(used) : '当时没有注入记忆') + '</div>' +
-                  '</div>'
-                );
-              })(failedRuns[i]);
-            }
-          }
-          rows.push('<div class="recipe-note">跨站流程请在「全部网站」里管理。</div>');
-        }
-
-        // Cross-site surface.
-        rows.push(
-          '<button class="mem-center" data-memory-center="1" type="button">' +
-            '<span class="mem-center-ico">🌐</span>' +
-            '<span class="mem-center-main">' +
-              '<span class="row-title">全部网站</span>' +
-              '<span class="row-url">所有网站的记忆 · 快捷操作 · 高级规则</span>' +
-            '</span>' +
-            '<span class="row-side">›</span>' +
-          '</button>'
-        );
         list.innerHTML = rows.join('');
       }
 
@@ -2533,495 +1903,8 @@
         e.preventDefault();
       });
 
-      /**
-       * Execute the recipe right here, on the conversation's own tab. The
-       * backend refuses when the page is on another site — a recipe is bound
-       * to the origin it was recorded on, and #name means other things there.
-       */
-      function startRun() {
-        var rn = state.running;
-        if (!rn || rn.busy) return;
-        var wrap = list.querySelector('.recipe-run');
-        if (wrap) {
-          var vals = wrap.querySelectorAll('.run-val');
-          var i;
-          for (i = 0; i < vals.length; i++) rn.values[vals[i].getAttribute('data-token')] = vals[i].value;
-          var files = wrap.querySelectorAll('.run-file');
-          for (i = 0; i < files.length; i++) {
-            rn.values['file:' + files[i].getAttribute('data-step')] = files[i].value;
-          }
-        }
-        rn.busy = true;
-        rn.done = false;
-        rn.log = [];
-        rn.gaps = [];
-        rn.failedStep = 0;
-        rn.error = '';
-        renderList();
-        window.piSDK.request('recipes.run', { id: rn.id, values: rn.values })
-          .then(function (res) {
-            rn.busy = false;
-            rn.done = true;
-            rn.log = (res && res.log) || [];
-            rn.gaps = (res && res.gaps) || [];
-            rn.failedStep = (res && res.failedStep) || 0;
-            rn.error = (res && res.error) || '';
-            if (res && res.missing) {
-              rn.error = '还缺参数：' + res.missing.map(function (m) {
-                return String(m).replace(/[{}]/g, '');
-              }).join('、');
-            }
-            // Re-read the list: the run just changed this recipe's health.
-            refreshList();
-          })
-          .catch(function (err) {
-            rn.busy = false;
-            rn.done = true;
-            rn.error = (err && err.message) || String(err);
-            renderList();
-          });
-      }
-
-      // Typing must survive a re-render (the address bar asks for the list on
-      // every keystroke and each answer repaints it).
-      function handleListInput (e) {
-        var el = e.target;
-        if (!el || !el.classList) return;
-        // Site-memory fields are not part of a recipe run; keep the draft so a
-        // repaint (a urlChanged push) does not eat what the user typed.
-        if (el.classList.contains('mem-input')) {
-          if (!el.classList.contains('mem-edit-input')) state.memDraft = el.value;
-          return;
-        }
-        // Collection parameters live in their own view, not in a recipe run.
-        if (el.classList.contains('collect-val')) {
-          if (state.collectView && state.collectView.values) {
-            state.collectView.values[el.getAttribute('data-param')] = el.value;
-          }
-          return;
-        }
-        var rn = state.running;
-        if (!rn) return;
-        if (el.classList.contains('run-val')) rn.values[el.getAttribute('data-token')] = el.value;
-        else if (el.classList.contains('run-file')) rn.values['file:' + el.getAttribute('data-step')] = el.value;
-      }
-
-      list.addEventListener('input', handleListInput);
-
-      function handleListKeydown (e) {
-        if (e.key !== 'Enter') return;
-        var el = e.target;
-        if (!el || !el.classList) return;
-        if (el.classList.contains('mem-edit-input')) {
-          e.preventDefault();
-          var wrap = list.querySelector('[data-mem-edit-id]');
-          if (!wrap) return;
-          window.piSDK.request('siteMemory.update', { id: wrap.getAttribute('data-mem-edit-id'), text: el.value })
-            .then(function () {
-              state.memEditId = '';
-              state.memError = '';
-              refreshList();
-            })
-            .catch(memFail);
-        } else if (el.classList.contains('mem-input')) {
-          e.preventDefault();
-          addSiteMemory();
-        } else if (el.classList.contains('collect-val')) {
-          e.preventDefault();
-          var collectGo = list.querySelector('.collect-go');
-          if (collectGo) collectGo.click();
-        }
-      }
-
-      list.addEventListener('keydown', handleListKeydown);
-
-      function memFail(err) {
-        state.memError = (err && err.message) || String(err);
-        renderList();
-      }
-
-      function addSiteMemory() {
-        var el = list.querySelector('.mem-add .mem-input:not(.mem-edit-input)');
-        var text = (el ? el.value : state.memDraft).trim();
-        if (!text) return;
-        window.piSDK.request('siteMemory.add', { url: state.url, text: text })
-          .then(function () {
-            state.memDraft = '';
-            state.memError = '';
-            refreshList();
-          })
-          .catch(memFail);
-      }
-
       function handleListClick (e) {
         var target = e.target;
-        // ── Fold site assets in/out ──
-        var assetToggle = target.closest
-          ? target.closest('[data-toggle-recipe], [data-toggle-collect], [data-toggle-adv]')
-          : null;
-        if (assetToggle) {
-          if (assetToggle.hasAttribute('data-toggle-recipe')) {
-            state.recipeOpen = !state.recipeOpen;
-          } else if (assetToggle.hasAttribute('data-toggle-adv')) {
-            state.advOpen = !state.advOpen;
-          } else {
-            state.collectOpen = !state.collectOpen;
-          }
-          renderList();
-          return;
-        }
-        var openPageRow = target.closest ? target.closest('[data-open-page]') : null;
-        if (openPageRow) {
-          var openUrl = openPageRow.getAttribute('data-open-page') || '';
-          closeOmnibox();
-          if (openUrl) {
-            state.loading = true;
-            updateLoading();
-            act('nav.open', { url: openUrl });
-          }
-          return;
-        }
-        var favSiteBtn = target.closest ? target.closest('[data-fav-site]') : null;
-        if (favSiteBtn) {
-          window.piSDK.request('favorites.toggle', { url: state.url, title: state.title })
-            .then(function () {
-              state.siteTrusted = true;
-              updateStar();
-              refreshList();
-            })
-            .catch(memFail);
-          return;
-        }
-        // ── Site authorization: explicit revoke ──
-        var revokeSiteBtn = target.closest ? target.closest('[data-revoke-site]') : null;
-        if (revokeSiteBtn) {
-          state.revokeConfirm = true;
-          renderList();
-          return;
-        }
-        var revokeCancelBtn = target.closest ? target.closest('[data-revoke-cancel]') : null;
-        if (revokeCancelBtn) {
-          state.revokeConfirm = false;
-          renderList();
-          return;
-        }
-        var revokeConfirmBtn = target.closest ? target.closest('[data-revoke-confirm]') : null;
-        if (revokeConfirmBtn) {
-          window.piSDK.request('favorites.untrustSite', { site: state.site })
-            .then(function () {
-              state.siteTrusted = false;
-              state.siteFavoriteCount = 0;
-              state.favorited = false;
-              state.revokeConfirm = false;
-              updateStar();
-              closeOmnibox();
-              refreshList();
-            })
-            .catch(function (err) { state.memError = (err && err.message) || String(err); renderList(); });
-          return;
-        }
-        // ── Site memory ──
-        var memEditBtn = target.closest ? target.closest('[data-mem-edit]') : null;
-        if (memEditBtn) {
-          state.memEditId = memEditBtn.getAttribute('data-mem-edit');
-          state.memError = '';
-          renderList();
-          return;
-        }
-        var memToggleBtn = target.closest ? target.closest('[data-mem-toggle]') : null;
-        if (memToggleBtn) {
-          var mtId = memToggleBtn.getAttribute('data-mem-toggle');
-          var mtNote = state.memory.filter(function (n) { return n.id === mtId; })[0];
-          window.piSDK.request('siteMemory.update', {
-            id: mtId,
-            // An enabled note pauses; a paused one resumes.
-            enabled: !!(mtNote && mtNote.enabled === false),
-          }).then(refreshList).catch(memFail);
-          return;
-        }
-        var memResolveBtn = target.closest ? target.closest('[data-mem-resolve]') : null;
-        if (memResolveBtn) {
-          // The user checked the page: the note was right after all.
-          window.piSDK.request('siteMemory.resolve', {
-            id: memResolveBtn.getAttribute('data-mem-resolve'),
-          }).then(refreshList).catch(memFail);
-          return;
-        }
-        var memHistBtn = target.closest ? target.closest('[data-mem-history]') : null;
-        if (memHistBtn) {
-          state.memHistoryId = memHistBtn.getAttribute('data-mem-history');
-          state.memEditId = '';
-          renderList();
-          return;
-        }
-        var memRestoreBtn = target.closest ? target.closest('[data-mem-restore]') : null;
-        if (memRestoreBtn) {
-          state.memError = '';
-          window.piSDK.request('siteMemory.restore', {
-            id: state.memHistoryId,
-            at: Number(memRestoreBtn.getAttribute('data-mem-restore')),
-          }).then(function () {
-            state.memHistoryId = '';
-            refreshList();
-          }).catch(memFail);
-          return;
-        }
-        var memHistClose = target.closest ? target.closest('.mem-hist-close') : null;
-        if (memHistClose) {
-          state.memHistoryId = '';
-          renderList();
-          return;
-        }
-        var memConfirmBtn = target.closest ? target.closest('[data-mem-confirm]') : null;
-        if (memConfirmBtn) {
-          // Confirmation is the user putting their name on the AI's sentence.
-          window.piSDK.request('siteMemory.update', {
-            id: memConfirmBtn.getAttribute('data-mem-confirm'),
-            verified: true,
-          }).then(refreshList).catch(memFail);
-          return;
-        }
-        var memDelBtn = target.closest ? target.closest('[data-mem-del]') : null;
-        if (memDelBtn) {
-          window.piSDK.request('siteMemory.remove', { id: memDelBtn.getAttribute('data-mem-del') })
-            .then(refreshList)
-            .catch(memFail);
-          return;
-        }
-        var memSaveBtn = target.closest ? target.closest('.mem-edit-save') : null;
-        if (memSaveBtn) {
-          var memWrap = list.querySelector('[data-mem-edit-id]');
-          if (memWrap) {
-            window.piSDK.request('siteMemory.update', {
-              id: memWrap.getAttribute('data-mem-edit-id'),
-              text: memWrap.querySelector('.mem-edit-input').value,
-            }).then(function () {
-              state.memEditId = '';
-              state.memError = '';
-              refreshList();
-            }).catch(memFail);
-          }
-          return;
-        }
-        var memCancelBtn = target.closest ? target.closest('.mem-cancel') : null;
-        if (memCancelBtn) {
-          state.memEditId = '';
-          state.memError = '';
-          refreshList();
-          return;
-        }
-        var memAddBtn = target.closest ? target.closest('.mem-add-btn') : null;
-        if (memAddBtn) { addSiteMemory(); return; }
-
-        var recHistBtn = target.closest ? target.closest('[data-recipe-history]') : null;
-        if (recHistBtn) {
-          state.recipeHistoryId = recHistBtn.getAttribute('data-recipe-history');
-          state.editing = null;
-          state.running = null;
-          renderList();
-          return;
-        }
-        var recRestoreBtn = target.closest ? target.closest('[data-recipe-restore]') : null;
-        if (recRestoreBtn) {
-          act('recipes.restore', {
-            id: state.recipeHistoryId,
-            at: Number(recRestoreBtn.getAttribute('data-recipe-restore')),
-          }).then(function () {
-            state.recipeHistoryId = '';
-            refreshList();
-          }).catch(memFail);
-          return;
-        }
-        var histCloseBtn = target.closest ? target.closest('.hist-close') : null;
-        if (histCloseBtn) {
-          state.recipeHistoryId = '';
-          refreshList();
-          return;
-        }
-        // ── Collection runs ──
-        var collectRunBtn = target.closest ? target.closest('[data-collect-run]') : null;
-        if (collectRunBtn) {
-          var collectId = collectRunBtn.getAttribute('data-collect-run');
-          var collectPick = state.collections.filter(function (c) { return c.id === collectId; })[0] || null;
-          var collectParams = (collectPick && collectPick.params) || [];
-          // A parameterized recipe opens a small form first; nothing navigates
-          // until the user fills the blanks.
-          if (collectParams.length) {
-            state.collectView = {
-              id: collectId,
-              busy: false,
-              result: null,
-              error: '',
-              params: collectParams,
-              values: {},
-              prompt: true,
-              done: false,
-            };
-            renderList();
-            return;
-          }
-          state.collectView = { id: collectId, busy: true, result: null, error: '' };
-          renderList();
-          act('collections.run', { id: collectId }).then(function (res) {
-            state.collectView = {
-              id: collectId,
-              busy: false,
-              result: res || {},
-              error: res && res.ok === false ? (res.error || '采集失败') : '',
-              done: true,
-            };
-            refreshList();
-          }).catch(function (err) {
-            state.collectView = {
-              id: collectId,
-              busy: false,
-              result: null,
-              error: (err && err.message) || String(err),
-              done: true,
-            };
-            renderList();
-          });
-          return;
-        }
-        var collectGoBtn = target.closest ? target.closest('.collect-go') : null;
-        if (collectGoBtn) {
-          var cv = state.collectView;
-          if (!cv || cv.busy) return;
-          var goValues = {};
-          var goInputs = list.querySelectorAll('.collect-val');
-          for (var gi = 0; gi < goInputs.length; gi++) {
-            goValues[goInputs[gi].getAttribute('data-param')] = goInputs[gi].value;
-          }
-          state.collectView = {
-            id: cv.id,
-            busy: true,
-            result: null,
-            error: '',
-            params: cv.params || [],
-            values: goValues,
-            prompt: false,
-            done: false,
-          };
-          renderList();
-          act('collections.run', { id: cv.id, values: goValues }).then(function (res) {
-            state.collectView = {
-              id: cv.id,
-              busy: false,
-              result: res || {},
-              error: res && res.ok === false ? (res.error || '采集失败') : '',
-              params: cv.params || [],
-              values: goValues,
-              prompt: false,
-              done: true,
-            };
-            refreshList();
-          }).catch(function (err) {
-            state.collectView = {
-              id: cv.id,
-              busy: false,
-              result: null,
-              error: (err && err.message) || String(err),
-              params: cv.params || [],
-              values: goValues,
-              prompt: false,
-              done: true,
-            };
-            renderList();
-          });
-          return;
-        }
-        var collectDelBtn = target.closest ? target.closest('[data-collect-del]') : null;
-        if (collectDelBtn) {
-          act('collections.remove', { id: collectDelBtn.getAttribute('data-collect-del') })
-            .then(refreshList)
-            .catch(memFail);
-          return;
-        }
-        var collectCloseBtn = target.closest ? target.closest('.collect-close') : null;
-        if (collectCloseBtn) {
-          state.collectView = null;
-          refreshList();
-          return;
-        }
-
-        var eBtn = target.closest ? target.closest('[data-edit]') : null;
-        if (eBtn) {
-          var edId = eBtn.getAttribute('data-edit');
-          state.running = null;
-          state.recipeHistoryId = '';
-          state.editing = state.recipes.filter(function (r) { return r.id === edId; })[0] || null;
-          renderList();
-          return;
-        }
-        // ── Confirm a draft ──
-        var promoteBtn = target.closest ? target.closest('[data-promote]') : null;
-        if (promoteBtn) {
-          act('recipes.promote', { id: promoteBtn.getAttribute('data-promote') })
-            .then(refreshList)
-            .catch(memFail);
-          return;
-        }
-        // ── Test run ──
-        var runBtn = target.closest ? target.closest('[data-run]') : null;
-        if (runBtn) {
-          var runId = runBtn.getAttribute('data-run');
-          var pick = state.recipes.filter(function (r) { return r.id === runId; })[0] || null;
-          state.editing = null;
-          state.recipeHistoryId = '';
-          state.running = {
-            id: runId,
-            snapshot: pick,
-            values: {},
-            log: [],
-            gaps: [],
-            failedStep: 0,
-            error: '',
-            busy: false,
-            done: false,
-          };
-          renderList();
-          return;
-        }
-        var goBtn = target.closest ? target.closest('.run-go') : null;
-        if (goBtn) { startRun(); return; }
-        var stopBtn = target.closest ? target.closest('.run-cancel') : null;
-        if (stopBtn) { state.running = null; refreshList(); return; }
-        var saveBtn = target.closest ? target.closest('.re-save') : null;
-        if (saveBtn) {
-          var wrap = list.querySelector('.recipe-edit');
-          var editedSteps = [];
-          if (wrap) {
-            var rows = wrap.querySelectorAll('.re-step');
-            for (var k = 0; k < rows.length; k++) {
-              var row = rows[k];
-              var tgt = row.querySelector('.re-target').value.trim();
-              if (!tgt) continue;
-              var vEl = row.querySelector('.re-value');
-              var eEl = row.querySelector('.re-expect');
-              editedSteps.push({
-                kind: row.getAttribute('data-kind'),
-                target: tgt,
-                value: vEl ? vEl.value : undefined,
-                expect: eEl && eEl.value ? eEl.value : undefined,
-              });
-            }
-            window.piSDK.request('recipes.update', {
-              id: wrap.getAttribute('data-id'),
-              name: wrap.querySelector('.re-name').value,
-              steps: editedSteps,
-            }).then(function (res) {
-              if (res && res.ok) { state.editing = null; refreshList(); }
-            }).catch(function () {});
-          }
-          return;
-        }
-        var cancelBtn = target.closest ? target.closest('.re-cancel') : null;
-        if (cancelBtn) { state.editing = null; refreshList(); return; }
-        var rBtn = target.closest ? target.closest('[data-recipe]') : null;
-        if (rBtn) {
-          act('recipes.delete', { id: rBtn.getAttribute('data-recipe') }).then(refreshList);
-          return;
-        }
         var xBtn = target.closest ? target.closest('[data-remove]') : null;
         if (xBtn) {
           var idx = Number(xBtn.getAttribute('data-remove'));
@@ -3029,12 +1912,6 @@
           if (item) {
             act('favorites.remove', { url: item.url }).then(refreshList);
           }
-          return;
-        }
-        var memCenter = target.closest ? target.closest('[data-memory-center]') : null;
-        if (memCenter) {
-          closeOmnibox();
-          act('memory.openCenter', {});
           return;
         }
         var row = target.closest ? target.closest('[data-open]') : null;
@@ -3067,30 +1944,13 @@
         var openBtn = t.closest ? t.closest('[data-notice-open]') : null;
         if (openBtn) {
           var oId = openBtn.getAttribute('data-notice-open');
+          var openNotice = state.notices.filter(function (n) { return n.id === oId; })[0];
           window.piSDK.request('notices.dismiss', { id: oId }).catch(function () {});
           state.notices = state.notices.filter(function (n) { return n.id !== oId; });
           renderMemoryBanner();
-          if (isRecordable(state.url)) {
-            state.toolsOpen = true;
-            openOmnibox();
-            refreshList();
-          }
+          // The site's memory now lives in 全部网站: jump straight to it.
+          act('memory.openCenter', { site: (openNotice && openNotice.site) || state.site });
         }
-      });
-
-      // ── Toolbar ──
-      btnTools.addEventListener('click', function () {
-        // Available on every web page: site memory no longer depends on a
-        // bookmark. Re-clicking the button (or clicking outside) folds it.
-        if (!isRecordable(state.url)) return;
-        if (state.toolsOpen && !omnibox.hidden) {
-          closeOmnibox();
-          return;
-        }
-        state.toolsOpen = true;
-        input.blur();
-        openOmnibox();
-        refreshList();
       });
 
       // Challenge strip: hand the page to the user's real browser. The host
@@ -3119,7 +1979,7 @@
               state.favorited = res.favorited;
               if (typeof res.siteFavoriteCount === 'number') state.siteFavoriteCount = res.siteFavoriteCount;
               updateStar();
-              if (!omnibox.hidden && !state.toolsOpen) refreshList();
+              if (!omnibox.hidden) refreshList();
             }
           })
           .catch(function (e) { console.warn('favorites.toggle', e && e.message ? e.message : e); });
@@ -3131,7 +1991,6 @@
 
       // ── Address bar ──
       input.addEventListener('focus', function () {
-        if (state.toolsOpen) state.toolsOpen = false;
         openOmnibox();
         refreshList();
         // Like a real address bar: the first click selects the URL so typing
@@ -3140,7 +1999,6 @@
         input.select();
       });
       input.addEventListener('input', function () {
-        if (state.toolsOpen) state.toolsOpen = false;
         openOmnibox();
         refreshList();
       });
@@ -3193,19 +2051,6 @@
       document.getElementById('btn-memory').addEventListener('click', function () {
         closeOmnibox();
         act('memory.openCenter', {});
-      });
-
-      // The tools panel is a dropdown, not a page: a click anywhere else in
-      // the panel folds it. Clicks on the native page arrive as window blur.
-      document.addEventListener('mousedown', function (e) {
-        if (!state.toolsOpen || omnibox.hidden) return;
-        if (omnibox.contains(e.target)) return;
-        if (e.target && e.target.closest && e.target.closest('#btn-tools')) return;
-        closeOmnibox();
-      });
-
-      document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && state.toolsOpen) closeOmnibox();
       });
 
       // ── Footer: private mode + selection popup + clear history ──
@@ -3274,18 +2119,6 @@
           ) {
             return;
           }
-          // A real navigation means the site changed: a half-typed memory for
-          // the previous site must not follow the user to the next one.
-          if (nextUrl !== state.url) {
-            state.memDraft = '';
-            state.memEditId = '';
-            state.memHistoryId = '';
-            state.memError = '';
-            // A real navigation closes the tools page — except the navigation
-            // a run performs itself: the collection/recipe opens its target
-            // page and the user still needs to see the result list.
-            if (!state.collectView && !state.running) state.toolsOpen = false;
-          }
           input.value = nextUrl;
           state.url = nextUrl;
           state.title = String(msg.data.title || '');
@@ -3293,7 +2126,6 @@
           state.site = String(msg.data.site || '');
           state.siteTrusted = msg.data.siteTrusted === true;
           state.siteFavoriteCount = Number(msg.data.siteFavoriteCount) || 0;
-          state.revokeConfirm = false;
           updateStar();
           syncNewTab();
           renderMemoryBanner();
@@ -3341,19 +2173,6 @@
         } else if (msg.event === 'ui.favoritesChanged' || msg.event === 'ui.historyCleared') {
           if (!omnibox.hidden) refreshList();
           if (!newtab.hidden) renderNewTab();
-        } else if (msg.event === 'ui.recipesChanged') {
-          // A recipe's health follows every run — the agent's runs included.
-          if (!omnibox.hidden) refreshList();
-        } else if (msg.event === 'ui.siteMemoryChanged') {
-          // An agent write must show up in the panel immediately: the user
-          // has to be able to see (and undo) what the AI remembered.
-          if (!omnibox.hidden) refreshList();
-        } else if (msg.event === 'ui.siteRunsChanged') {
-          // A run's failure — or its clearing — changes the ledger.
-          if (!omnibox.hidden) refreshList();
-        } else if (msg.event === 'ui.collectionsChanged') {
-          // Agent-side add/run/remove must show up here without a reload.
-          if (!omnibox.hidden) refreshList();
         } else if (msg.event === 'ui.notice') {
           // A saved note or a newly learned quick action: show the banner
           // with view/undo. Newest first; keep only a few.
