@@ -3662,7 +3662,22 @@ async function syncBucketFor(ctx, key) {
   try {
     const tabs = await ctx.call("browser.tabList", { sessionId: key });
     const b = bucketFor(key);
-    b.tabs = Array.isArray(tabs) ? tabs : [];
+    const previous = new Map(b.tabs.map((t) => [t.id, t]));
+    b.tabs = (Array.isArray(tabs) ? tabs : []).map((t) => {
+      const old = previous.get(t.id);
+      if (!old) return t;
+      const hostUrl = String(t.url ?? "");
+      const hostBlank = !hostUrl || /^about:blank/i.test(hostUrl);
+      const oldUrl = String(old.url ?? "");
+      const keepOldUrl = hostBlank && !!oldUrl && !/^about:blank/i.test(oldUrl);
+      const hostTitle = String(t.title ?? "");
+      const hostTitleBlank = !hostTitle || /^about:blank/i.test(hostTitle);
+      return {
+        ...t,
+        url: keepOldUrl ? oldUrl : hostUrl,
+        title: hostTitleBlank && old.title ? old.title : hostTitle
+      };
+    });
     const focused = b.tabs.find((t) => t.focused === true);
     if (focused && !focused.evicted) b.activeTabId = focused.id;
     else if (!b.tabs.some((t) => t.id === b.activeTabId && !t.evicted)) {
@@ -5364,6 +5379,14 @@ plugin({
     syncPoll(ctx);
     const key = bucketKey(sessionId);
     const p = params ?? {};
+    let mountUrl = "";
+    if (p.url) {
+      try {
+        mountUrl = normalizeUrl(p.url);
+      } catch {
+        mountUrl = "";
+      }
+    }
     if (!p.engineTabId && !p.url) await syncBucketFor(ctx, key);
     const b = bucketFor(key);
     const wasLoaded = loadedHosts.has(hostTabId);
@@ -5371,6 +5394,7 @@ plugin({
     else loadedHosts.delete(hostTabId);
     let engineId = String(p.engineTabId ?? engineOfHost(hostTabId) ?? "");
     let engineRecreated = false;
+    let startedWithUrl = false;
     if (engineId) {
       try {
         await ctx.call("browser.activateTab", { sessionId: key, tabId: engineId });
@@ -5381,9 +5405,14 @@ plugin({
       }
     }
     if (!engineId) {
-      const created = await ctx.call("browser.newTab", { sessionId: key });
+      const created = await ctx.call("browser.newTab", {
+        sessionId: key,
+        ...mountUrl ? { url: mountUrl } : {}
+      });
       engineId = String(created?.tabId ?? "");
       engineRecreated = true;
+      const started = String(created?.url ?? "");
+      startedWithUrl = !!mountUrl && !!started && !/^about:blank/i.test(started);
     } else if (!rowOfEngine(engineId)?.url) {
       await syncBucketFor(ctx, key);
     }
@@ -5391,16 +5420,27 @@ plugin({
       const owner = hostOfEngine(engineId);
       if (owner && owner !== hostTabId) {
         const sourceUrl = String(p.url ?? rowOfEngine(engineId)?.url ?? "");
-        const created = await ctx.call("browser.newTab", { sessionId: key });
+        let cloneUrl = "";
+        try {
+          cloneUrl = sourceUrl ? normalizeUrl(sourceUrl) : "";
+        } catch {
+          cloneUrl = "";
+        }
+        const created = await ctx.call("browser.newTab", {
+          sessionId: key,
+          ...cloneUrl ? { url: cloneUrl } : {}
+        });
         const cloneId = String(created?.tabId ?? "");
         if (cloneId) {
           engineId = cloneId;
+          const cloneStarted = String(created?.url ?? "");
+          const cloneLoaded = !!cloneUrl && !!cloneStarted && !/^about:blank/i.test(cloneStarted);
           if (!b.tabs.some((t) => t.id === cloneId)) {
-            b.tabs.push({ id: cloneId, url: "", title: "" });
+            b.tabs.push({ id: cloneId, url: cloneLoaded ? cloneUrl : "", title: "" });
           }
-          if (sourceUrl) {
+          if (cloneUrl && !cloneLoaded) {
             try {
-              const result = await openDisplayUrl(ctx, normalizeUrl(sourceUrl), cloneId);
+              const result = await openDisplayUrl(ctx, cloneUrl, cloneId);
               const row = b.tabs.find((t) => t.id === cloneId);
               if (row) {
                 if (result?.url) row.url = result.url;
@@ -5421,8 +5461,11 @@ plugin({
           bucket.tabs = bucket.tabs.filter((t) => t.id !== previousEngine);
         }
       }
-      if (!b.tabs.some((t) => t.id === engineId)) {
-        b.tabs.push({ id: engineId, url: "", title: "" });
+      const engineRow = b.tabs.find((t) => t.id === engineId);
+      if (!engineRow) {
+        b.tabs.push({ id: engineId, url: startedWithUrl ? mountUrl : "", title: "" });
+      } else if (startedWithUrl && !engineRow.url) {
+        engineRow.url = mountUrl;
       }
       b.activeTabId = engineId;
       bindHostTab(hostTabId, engineId, sessionId);
@@ -5438,7 +5481,7 @@ plugin({
         await ctx.call("browser.activateTab", { sessionId: key, tabId: engineId });
       } catch {
       }
-      if (p.url && engineRecreated) {
+      if (p.url && engineRecreated && !startedWithUrl) {
         loadedHosts.add(hostTabId);
         try {
           const result = await openDisplayUrl(ctx, normalizeUrl(p.url), engineId);
@@ -5704,13 +5747,18 @@ plugin({
           "browser.getUrl",
           stateTab ? { tabId: stateTab } : {}
         );
-        if (state?.url) lastUrl = state.url;
         const b = bucketFor(key);
-        const stateSite = siteOf(state?.url ?? "");
+        const row = rowOfEngine(hostEngine || stateTab || "");
+        const engineUrl = String(state?.url ?? "");
+        const url = engineUrl && !/^about:blank/i.test(engineUrl) ? engineUrl : String(row?.url ?? "");
+        const engineTitle = String(state?.title ?? "");
+        const title = engineTitle && !/^about:blank/i.test(engineTitle) ? engineTitle : String(row?.title ?? "");
+        if (url) lastUrl = url;
+        const stateSite = siteOf(url);
         return {
-          url: state?.url ?? "",
-          title: state?.title ?? "",
-          favorited: isFavorite(state?.url ?? ""),
+          url,
+          title,
+          favorited: isFavorite(url),
           site: stateSite,
           siteTrusted: trustedSite(stateSite),
           siteFavoriteCount: favorites.filter((f) => siteOf(f.url) === stateSite).length,
