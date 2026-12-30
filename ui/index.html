@@ -706,7 +706,15 @@
     .ui-btn.primary:hover { background: hsl(var(--ring, 218 100% 65%)); filter: brightness(1.06); }
     .ui-btn.ui-icon { width: 26px; padding: 0; justify-content: center; font-size: 14px; }
 
-    #memory-banner { padding: 0; background: hsl(var(--card, 222 15% 11%)); }
+    #memory-banner {
+      padding: 0;
+      background: hsl(var(--card, 222 15% 11%));
+      flex-direction: column;
+      align-items: stretch;
+      flex-wrap: nowrap;
+      gap: 0;
+    }
+    #memory-banner .mb-card + .mb-card { border-top: 1px solid hsl(var(--border, 218 14% 20%) / 0.6); }
     #memory-banner .mb-card {
       display: flex;
       align-items: flex-start;
@@ -1703,18 +1711,20 @@
         } else if (k === 'l') { e.preventDefault(); input.focus(); input.select(); }
       });
 
-      /** First-run memory choice, or the latest saved-note / learned-action notice. */
+      /** Saved-note / learned-action notices. Show every pending one (newest
+       *  first) — a note saved right after a shortcut must not hide the
+       *  "已存为快捷操作" card. */
       function renderMemoryBanner() {
-        var notice = state.notices && state.notices[0];
-        if (!notice) {
+        var list = (state.notices || []).slice(0, 3);
+        if (!list.length) {
           memoryBanner.hidden = true;
           memoryBanner.innerHTML = '';
           return;
         }
         memoryBanner.hidden = false;
-        var isRecipe = notice.kind === 'recipe';
-        memoryBanner.innerHTML =
-          '<div class="mb-card">' +
+        memoryBanner.innerHTML = list.map(function (notice) {
+          var isRecipe = notice.kind === 'recipe';
+          return '<div class="mb-card">' +
             '<div class="mb-icon ok">' + (isRecipe ? '⚡' : '✓') + '</div>' +
             '<div class="mb-body">' +
               '<div class="mb-title">' +
@@ -1732,6 +1742,7 @@
               '<button type="button" class="ui-btn ui-icon" data-notice-dismiss="' + esc(notice.id) + '" title="知道了">×</button>' +
             '</div>' +
           '</div>';
+        }).join('');
       }
 
       // ── New-tab page (favorites) ──

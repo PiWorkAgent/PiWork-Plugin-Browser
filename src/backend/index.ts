@@ -1054,6 +1054,7 @@ async function showEngine(
   engineTabId: string,
   focus: boolean,
   sessionId?: string | null,
+  split = false,
 ): Promise<void> {
   if (!engineTabId) return;
   const hostTab = hostOfEngine(engineTabId);
@@ -1065,7 +1066,12 @@ async function showEngine(
     : false;
   if (hostTab && sameSession) {
     await ctx
-      .call('panel.focusTab', { panelId: 'browser', tabId: hostTab, focus })
+      .call('panel.focusTab', {
+        panelId: 'browser',
+        tabId: hostTab,
+        focus,
+        ...(split ? { split: true } : {}),
+      })
       .catch(() => {});
     return;
   }
@@ -1099,6 +1105,7 @@ async function showEngine(
       focus,
       params: { engineTabId },
       ...(identity ? { identity } : {}),
+      ...(split ? { split: true } : {}),
     })
     .catch(() => {});
 }
@@ -4632,6 +4639,15 @@ plugin({
         const beforeSteps = target.steps.map((s) => ({ ...s }));
         const name = String(params.name ?? '').trim();
         if (name) target.name = name.slice(0, 40);
+        if (Array.isArray(params.paths)) {
+          // Recorded start pages: where the recipe begins. A user edit may
+          // correct a path an older version learned from the landing page.
+          const paths = (params.paths as unknown[])
+            .map((x) => String(x ?? '').trim())
+            .filter((p) => p.startsWith('/'))
+            .slice(0, 3);
+          if (paths.length) target.paths = paths;
+        }
         if (Array.isArray(params.steps)) {
           const allowed = new Set(['fill', 'select', 'click', 'upload', 'hover', 'wait']);
           const cleaned: RecipeStep[] = [];
@@ -4708,21 +4724,6 @@ plugin({
         if (!siteEnabled(rec.site)) {
           return { ok: false, locked: true, error: memoryDisabledReason(rec.site) };
         }
-        // Opened from the memory center (no session bound to that panel) or
-        // from the browser panel: fall back to the last browser tab touched.
-        const tabId =
-          targetTabId(key) ?? (lastBrowserHost ? engineOfHost(lastBrowserHost) : undefined);
-        if (!tabId) return { ok: false, error: '还没有打开网页的浏览器标签' };
-        const here = await ctx.call<{ url?: string }>('browser.getUrl', { tabId });
-        const whereUrl = here?.url ?? '';
-        const where = originOfUrl(whereUrl);
-        if (!where || siteOf(whereUrl) !== rec.site) {
-          return {
-            ok: false,
-            error: `这条配方是给 ${rec.site} 用的，当前页面不在这个站点`,
-            site: rec.site,
-          };
-        }
         const raw = (params.values && typeof params.values === 'object' ? params.values : {}) as Record<
           string,
           unknown
@@ -4746,17 +4747,24 @@ plugin({
           return { ok: false, error: `第 ${needFiles.join('、')} 步要上传文件，先填好本地文件路径`, needFiles };
         }
 
-        // Same platform, different subdomain/page: the recorded steps were
-        // learned somewhere specific. Start from where they were recorded so
-        // "run" means run, not "hope these selectors exist here".
-        if (where !== rec.origin) {
-          const startPath = rec.paths[0] || '/';
-          await ctx.call(
-            'browser.navigate',
-            { url: `${rec.origin}${startPath}`, tabId },
-            { timeoutMs: NAVIGATE_TIMEOUT_MS },
-          );
-        }
+        // A manual run opens its own browser tab, surfaced in a split column
+        // on the right: the user watches the run happen, and whatever page
+        // they were looking at stays untouched on the left.
+        const startPath = rec.paths[0] || '/';
+        const startUrl = `${rec.origin}${startPath}`;
+        const created = await ctx.call<{ tabId?: string }>('browser.newTab', { sessionId: key });
+        const tabId = String(created?.tabId ?? '');
+        if (!tabId) return { ok: false, error: '打不开新的浏览器标签' };
+        const b = bucketFor(key);
+        if (!b.tabs.some((t) => t.id === tabId)) b.tabs.push({ id: tabId, url: '', title: '' });
+        await showEngine(ctx, tabId, true, key === 'default' ? panelSession : key, true).catch(
+          () => {},
+        );
+        await ctx.call(
+          'browser.navigate',
+          { url: startUrl, tabId },
+          { timeoutMs: NAVIGATE_TIMEOUT_MS },
+        );
 
         const steps = rec.steps.map((st, i) => {
           const value = String(st.value ?? '').replace(/\{\{\d+\}\}/g, (m) => values[m] ?? '');
@@ -5840,6 +5848,13 @@ async function handleTool(
             }
           }
         }
+        // The page the operation STARTS on is what the recipe is anchored to
+        // (a click often lands on another URL). Capture it before running;
+        // `state` below is the post-action page.
+        const startInfo = await ctx.call<{ url?: string; title?: string }>(
+          'browser.getUrl',
+          tid ? { tabId: tid } : {},
+        ).catch(() => null);
         const actStartedAt = Date.now();
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i] && typeof steps[i] === 'object' ? steps[i] : {};
@@ -5944,9 +5959,9 @@ async function handleTool(
             ctx,
             steps,
             effects,
-            state?.url,
+            startInfo?.url || state?.url,
             explicitName || undefined,
-            state?.title,
+            startInfo?.title || state?.title,
             tid,
             creditedId,
             Boolean(explicitName),

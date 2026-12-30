@@ -44,7 +44,7 @@
         padding: 4px 7px;
         min-width: 0;
       }
-      input:focus, textarea:focus { outline: 1px solid var(--ring); border-color: transparent; }
+      input:focus, textarea:focus { outline: 1px solid hsl(var(--ring, 218 100% 65%)); border-color: transparent; }
       button {
         background: transparent;
         border: 1px solid var(--border);
@@ -53,7 +53,7 @@
         cursor: pointer;
       }
       button:hover { background: var(--accent); }
-      button.primary { border-color: var(--ring); }
+      button.primary { border-color: hsl(var(--ring, 218 100% 65%)); }
       button.ghost { border-color: transparent; }
       button.danger { color: var(--danger); }
       button:disabled { opacity: 0.5; cursor: default; }
@@ -69,7 +69,7 @@
         color: var(--muted);
         flex-wrap: wrap;
       }
-      #mem-bar button.on { border-color: var(--ring); color: var(--fg); }
+      #mem-bar button.on { border-color: hsl(var(--ring, 218 100% 65%)); color: var(--fg); }
       #mem-bar .spacer { flex: 1; }
       #mem-bar #mem-bar-note { color: var(--muted); }
       main { flex: 1; min-height: 0; display: flex; }
@@ -129,8 +129,8 @@
       .row .meta { font-size: 10.5px; color: var(--muted); word-break: break-word; }
       .row .meta.bad { color: var(--danger); }
       .row .acts { flex: none; display: flex; gap: 2px; }
-      .row .acts button { border: none; padding: 1px 6px; border-radius: 4px; color: var(--muted); }
-      .row .acts button:hover { background: var(--accent); color: var(--fg); }
+      .row .acts button:not(.nbtn) { border: none; padding: 1px 6px; border-radius: 4px; color: var(--muted); }
+      .row .acts button:not(.nbtn):hover { background: var(--accent); color: var(--fg); }
       .empty { color: var(--muted); padding: 18px 0; text-align: center; font-size: 12px; }
       .banner {
         padding: 7px 10px;
@@ -185,15 +185,15 @@
         border-radius: 8px;
         background: var(--bg);
       }
-      #search:focus { outline: none; border-color: var(--ring); }
+      #search:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
       button {
         border-radius: 7px;
         padding: 5px 11px;
         font-size: 11.5px;
         transition: background 0.12s, border-color 0.12s, color 0.12s;
       }
-      button.primary { background: var(--ring); border-color: transparent; color: #fff; font-weight: 500; }
-      button.primary:hover { filter: brightness(1.06); background: var(--ring); }
+      button.primary { background: hsl(var(--ring, 218 100% 65%)); border-color: transparent; color: #fff; font-weight: 500; }
+      button.primary:hover { filter: brightness(1.06); background: hsl(var(--ring, 218 100% 65%)); }
       button.ghost { border-color: transparent; color: var(--muted); }
       button.ghost:hover { color: var(--fg); }
       #mem-bar {
@@ -228,7 +228,7 @@
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
       }
       .mode-desc { font-size: 11px; color: var(--muted); }
-      #mem-bar-note { font-size: 11px; color: var(--ring); }
+      #mem-bar-note { font-size: 11px; color: hsl(var(--ring, 218 100% 65%)); }
       #mem-bar #mem-export { flex: none; }
       aside { width: 240px; padding: 8px 0 24px; background: hsl(var(--card, 222 15% 11%) / 0.45); }
       .sec { padding: 12px 16px 4px; font-size: 10px; letter-spacing: 0.06em; }
@@ -238,7 +238,7 @@
         transition: background 0.12s, border-color 0.12s;
       }
       .item:hover { background: hsl(var(--accent, 221 19% 17%) / 0.55); }
-      .item.on { background: hsl(var(--accent, 221 19% 17%) / 0.85); border-left-color: var(--ring); }
+      .item.on { background: hsl(var(--accent, 221 19% 17%) / 0.85); border-left-color: hsl(var(--ring, 218 100% 65%)); }
       .item .t { font-size: 12.5px; font-weight: 500; }
       .item .s { font-size: 10.5px; margin-top: 1px; }
       #detail { padding: 18px 22px 48px; }
@@ -258,6 +258,23 @@
       .detail-sub { font-size: 11.5px; margin-bottom: 12px; }
       .group { margin: 18px 0 6px; font-size: 11px; font-weight: 600; color: var(--fg); opacity: 0.72; }
       .group.warn { color: var(--danger); opacity: 1; }
+      .group-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin: 18px 0 6px;
+        padding: 0;
+        border: 0;
+        background: none;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--fg);
+        opacity: 0.72;
+        cursor: pointer;
+      }
+      .group-toggle:hover { opacity: 1; }
+      .group-toggle .chev { font-size: 9px; }
+      .group-toggle.warn { color: var(--danger); }
       .row {
         align-items: flex-start;
         gap: 10px;
@@ -268,8 +285,9 @@
       .row:hover { background: hsl(var(--accent, 221 19% 17%) / 0.35); }
       .row .text { font-size: 13px; line-height: 1.45; }
       .row .meta { font-size: 11px; margin-top: 2px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+      .row .meta.steps { display: block; color: var(--muted); word-break: break-all; }
       .row .acts { gap: 3px; padding-top: 1px; }
-      .row .acts button {
+      .row .acts button:not(.nbtn) {
         width: 24px;
         height: 24px;
         padding: 0;
@@ -281,7 +299,77 @@
         font-size: 12px;
         color: var(--muted);
       }
-      .row .acts button:hover { background: var(--accent); color: var(--fg); }
+      .row .acts button:not(.nbtn):hover { background: var(--accent); color: var(--fg); }
+
+      /* ── site memory note row: labelled actions ── */
+      .note-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+        flex-wrap: wrap;
+        margin-top: 6px;
+      }
+      .note-foot .meta { margin-top: 0; }
+      .note-off .text { opacity: 0.55; }
+      .note-acts { flex-wrap: wrap; justify-content: flex-end; }
+      .note-row .editbox { flex: 1; min-width: 0; display: block; }
+      .note-row .editbox .edit-input {
+        display: block;
+        width: 100%;
+        min-height: 76px;
+        max-height: 280px;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 13px;
+        line-height: 1.55;
+        resize: vertical;
+        overflow-y: auto;
+        box-sizing: border-box;
+      }
+      .note-row .editbox .edit-input:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
+      .edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+      .edit-hint { margin-right: auto; font-size: 11px; color: var(--muted); }
+      .nbtn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 24px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background 0.12s, border-color 0.12s, color 0.12s;
+      }
+      .nbtn:hover { color: var(--fg); background: var(--accent); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); }
+      .nbtn:focus-visible { outline: 2px solid hsl(var(--ring, 218 100% 65%) / 0.55); outline-offset: 1px; }
+      .nbtn.active { color: var(--fg); background: var(--accent); border-color: hsl(var(--ring, 218 100% 65%) / 0.5); }
+      .nbtn.is-on { color: hsl(var(--ring, 218 100% 65%)); border-color: hsl(var(--ring, 218 100% 65%) / 0.45); }
+      .nbtn.primary { background: hsl(var(--ring, 218 100% 65%)); border-color: transparent; color: #fff; font-weight: 500; }
+      .nbtn.primary:hover { filter: brightness(1.06); background: hsl(var(--ring, 218 100% 65%)); color: #fff; }
+      .nbtn.danger:hover { color: var(--danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.45); background: hsl(var(--destructive, 0 70% 62%) / 0.1); }
+      .nbtn.danger-solid { background: var(--danger); border-color: transparent; color: #fff; font-weight: 500; }
+      .nbtn.danger-solid:hover { filter: brightness(1.06); background: var(--danger); color: #fff; }
+      .del-confirm-text { font-size: 11px; color: var(--danger); }
+      .editbox .nbtn { height: 30px; padding: 0 12px; font-size: 12px; }
+      .note-row .hist {
+        margin: 8px 0 2px;
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: hsl(var(--accent, 221 19% 17%) / 0.35);
+      }
+      .note-row .hist-row { padding: 3px 0; }
+      .note-row .hist-row .nbtn { height: 22px; padding: 0 8px; font-size: 10.5px; }
+      .hist-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
       .tag {
         display: inline-flex;
         align-items: center;
@@ -295,7 +383,7 @@
         color: var(--muted);
         white-space: nowrap;
       }
-      .tag.ai { color: var(--ring); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); background: hsl(var(--ring, 218 100% 65%) / 0.08); }
+      .tag.ai { color: hsl(var(--ring, 218 100% 65%)); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); background: hsl(var(--ring, 218 100% 65%) / 0.08); }
       .tag.user { color: var(--fg); opacity: 0.8; }
       .tag.bad { color: var(--danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.35); background: hsl(var(--destructive, 0 70% 62%) / 0.08); }
       .tag.muted { opacity: 0.8; }
@@ -343,7 +431,33 @@
       .re-kind { flex: none; font-size: 10px; color: var(--muted); width: 44px; }
       .re-warn { color: var(--danger); font-size: 11px; margin: 6px 0; }
       .run-vals { margin-top: 8px; }
-      .re-actions { display: flex; gap: 8px; margin-top: 10px; }
+      .re-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+      .re-kind { width: auto; min-width: 44px; white-space: nowrap; }
+      .re-step input { height: 30px; border-radius: 6px; }
+      .re-step .re-target { flex: 1 1 220px; }
+      .re-step .re-expect { flex: 1 1 160px; }
+      /* Shortcut edit: one card per step, fields labelled like the note editor */
+      .re-step.step-card { display: block; margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: hsl(var(--accent, 221 19% 17%) / 0.25); }
+      .re-step.step-card.bad { border-color: hsl(var(--destructive, 0 70% 62%) / 0.55); }
+      .re-step .step-head { font-size: 12px; font-weight: 600; margin-bottom: 8px; color: var(--fg); }
+      .re-step .step-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--muted); }
+      .re-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 9px; }
+      .re-field:last-child { margin-bottom: 0; }
+      .re-label { font-size: 11px; color: var(--muted); }
+      .view-box .re-field input,
+      .view-box .re-name {
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--fg);
+        font-size: 12.5px;
+      }
+      .view-box .re-field input:focus,
+      .view-box .re-name:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
+      .re-step.step-card .re-field input { flex: 0 0 auto; height: 34px; }
     </style>
   </head>
   <body>
@@ -382,6 +496,10 @@
           wfDraft: null,     // {id?, name, steps:[{text,site,recipe}]}
           wfHistoryId: '',
           siteFilter: 'fav', // 'fav' | 'unfav' | 'all'
+          pagesOpen: false,  // 「去过的页面」collapsed by default
+          runsOpen: false,   // failure ledger collapsed by default (diagnostics only)
+          confirmDeleteNoteId: '', // memory note waiting for a delete confirmation
+          confirmDeleteRecipeId: '', // shortcut waiting for a delete confirmation
           view: null,        // recipe-run / recipe-edit / recipe-history / collection-run
           pendingFocusSite: '',
           error: '',
@@ -533,25 +651,44 @@
         // ── site detail ──
         function noteRow(n, kind) {
           var id = esc(n.id);
+
+          if (state.editingNoteId === n.id) {
+            return '<div class="row note-row editing" data-edit-id="' + id + '"><div class="main">' +
+              '<div class="editbox">' +
+                '<textarea class="edit-input" rows="3" placeholder="写一句本站的事实或用法">' + esc(state.noteEditDraft) + '</textarea>' +
+                '<div class="edit-actions">' +
+                  '<span class="edit-hint">回车保存 · Esc 取消</span>' +
+                  '<button type="button" class="nbtn edit-cancel">取消</button>' +
+                  '<button type="button" class="nbtn primary edit-save">保存</button>' +
+                '</div>' +
+              '</div></div></div>';
+          }
+
           var actions = '';
           if (kind === 'suspect') {
-            actions = '<button data-mem-resolve="' + id + '" title="我核对过页面，这条仍然正确">✓</button>' +
-              '<button data-mem-del="' + id + '" title="删除">✕</button>';
+            actions = '<button type="button" class="nbtn" data-mem-resolve="' + id + '" title="我核对过页面，这条仍然正确">仍然正确</button>' +
+              '<button type="button" class="nbtn danger" data-mem-del-ask="' + id + '">删除</button>';
           } else if (kind === 'pending') {
-            actions = '<button data-mem-confirm="' + id + '" title="确认">✓</button>' +
-              '<button data-mem-del="' + id + '" title="丢弃">✕</button>';
+            actions = '<button type="button" class="nbtn primary" data-mem-confirm="' + id + '">确认</button>' +
+              '<button type="button" class="nbtn danger" data-mem-del-ask="' + id + '">丢弃</button>';
+          } else if (state.confirmDeleteNoteId === n.id) {
+            actions = '<span class="del-confirm-text">删除后不可恢复</span>' +
+              '<button type="button" class="nbtn danger-solid" data-mem-del="' + id + '">确认删除</button>' +
+              '<button type="button" class="nbtn" data-mem-del-cancel="' + id + '">取消</button>';
           } else {
-            actions = '<button data-mem-toggle="' + id + '" title="' + (n.enabled === false ? '启用' : '停用') + '">' +
-                (n.enabled === false ? '▶' : '⏸') + '</button>' +
-              '<button data-mem-history="' + id + '" title="修订历史">↺</button>' +
-              '<button data-mem-edit="' + id + '" title="编辑">✎</button>' +
-              '<button data-mem-del="' + id + '" title="删除">✕</button>';
+            var off = n.enabled === false;
+            var histOpen = state.historyNoteId === n.id;
+            var revCount = (n.revisions || []).length;
+            actions =
+              '<button type="button" class="nbtn' + (off ? ' is-on' : '') + '" data-mem-toggle="' + id + '" aria-pressed="' + (off ? 'true' : 'false') + '" title="' +
+                (off ? '启用：AI 打开本站时会重新带上这条记忆' : '停用：AI 打开本站时暂不带这条记忆，随时可以恢复') + '">' +
+                (off ? '启用' : '停用') + '</button>' +
+              '<button type="button" class="nbtn' + (histOpen ? ' active' : '') + '" data-mem-history="' + id + '" aria-expanded="' + (histOpen ? 'true' : 'false') + '" title="查看以前的版本，可一键恢复">历史' +
+                (revCount ? ' · ' + revCount : '') + '</button>' +
+              '<button type="button" class="nbtn" data-mem-edit="' + id + '" title="修改这条记忆的内容">编辑</button>' +
+              '<button type="button" class="nbtn danger" data-mem-del-ask="' + id + '" title="删除这条记忆">删除</button>';
           }
-          if (state.editingNoteId === n.id) {
-            return '<div class="editbox" data-edit-id="' + id + '">' +
-              '<input class="edit-input" value="' + esc(state.noteEditDraft) + '">' +
-              '<button class="edit-save primary">保存</button><button class="edit-cancel">取消</button></div>';
-          }
+
           var meta = kind === 'suspect'
             ? '<span class="tag bad">页面和它不符</span> AI 报告：' + esc(n.suspect.reason)
             : (kind === 'pending'
@@ -562,18 +699,22 @@
           if (state.historyNoteId === n.id) {
             var revs = (n.revisions || []).slice().reverse();
             hist = '<div class="hist">';
-            if (!revs.length) hist += '<div class="meta">还没有历史记录</div>';
+            if (!revs.length) hist += '<div class="meta">还没有历史记录：改过文字或停用/启用后，旧版本会留在这里。</div>';
             for (var r = 0; r < revs.length; r++) {
+              // A revision records text + enabled/verified; say so when the
+              // only difference is that the note was paused, or two rows for
+              // the same text look identical.
               hist += '<div class="hist-row"><span class="when">' + esc(whenLabel(revs[r].at)) + '</span>' +
                 '<span class="t">' + esc(revs[r].text) + '</span>' +
-                '<button data-mem-restore="' + revs[r].at + '" data-note="' + id + '">恢复</button></div>';
+                (revs[r].enabled === false ? '<span class="tag muted">停用</span>' : '') +
+                '<button type="button" class="nbtn" data-mem-restore="' + revs[r].at + '" data-note="' + id + '" title="回到这一版（恢复也会记一笔历史）">恢复</button></div>';
             }
-            hist += '<div class="meta"><button class="ghost hist-close">关闭历史</button></div></div>';
+            hist += '<div class="hist-actions"><button type="button" class="nbtn hist-close">收起历史</button></div></div>';
           }
-          return '<div class="row' + (kind === 'suspect' ? ' suspect' : '') + '">' +
+          return '<div class="row note-row' + (kind === 'suspect' ? ' suspect' : '') + (n.enabled === false ? ' note-off' : '') + '">' +
             '<div class="main"><div class="text">' + esc(n.text) + '</div>' +
-            '<div class="meta' + (kind === 'suspect' ? ' bad' : '') + '">' + meta + '</div>' + hist + '</div>' +
-            '<div class="acts">' + actions + '</div></div>';
+            '<div class="note-foot"><div class="meta' + (kind === 'suspect' ? ' bad' : '') + '">' + meta + '</div>' +
+            '<div class="acts note-acts">' + actions + '</div></div>' + hist + '</div></div>';
         }
 
         function recipeOf(site, id) {
@@ -590,13 +731,29 @@
           return parts[0] + ' …';
         }
 
+        /** One step of a learned shortcut, worded the way a person reads it. */
+        function recipeStepLabel(st) {
+          if (!st) return '';
+          var target = prettyTarget(st.target || '');
+          if (st.kind === 'click') return '点击 ' + target;
+          if (st.kind === 'wait') {
+            var ms = Number(st.target) || 0;
+            return '等待 ' + (ms >= 1000 ? (ms / 1000) + ' 秒' : ms + ' 毫秒');
+          }
+          if (st.kind === 'fill') return '填写 ' + target + (st.value ? ' = ' + st.value : '');
+          if (st.kind === 'select') return '选择 ' + target + (st.value ? ' = ' + st.value : '');
+          if (st.kind === 'hover') return '悬停 ' + target;
+          if (st.kind === 'upload') return '上传到 ' + target;
+          return st.kind || '';
+        }
+
         function recipeRunHtml(site) {
           var v = state.view;
           var rec = recipeOf(site, v.recipeId) || v.snapshot;
           if (!rec) {
             return '<div class="detail-head"><h2>运行快捷操作</h2></div>' +
               '<div class="empty">这条快捷操作已经不在了</div>' +
-              '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+              '<div class="re-actions"><button type="button" class="nbtn" data-view-close="1">关闭</button></div>';
           }
           var bad = rec.lastError ? rec.lastError.step : 0;
           var tokens = [];
@@ -609,8 +766,8 @@
             }
             steps +=
               '<div class="run-step' + (bad === i + 1 ? ' bad' : '') + '">' +
-                '<span class="re-kind">' + esc(st.kind) + '</span>' +
-                '<span>' + esc(prettyTarget(st.target)) + '</span>' +
+                '<span class="re-kind">' + (i + 1) + '</span>' +
+                '<span>' + esc(recipeStepLabel(st)) + '</span>' +
                 (st.kind === 'upload'
                   ? '<input class="run-file" data-step="' + i + '" placeholder="本地文件绝对路径" value="' +
                       esc(v.values['file:' + i] || '') + '">'
@@ -639,12 +796,13 @@
           return (
             '<div class="detail-head"><h2>运行快捷操作 · ' + esc(rec.name) + '</h2>' +
               '<span class="badge">' + rec.steps.length + ' 步</span></div>' +
-            '<div class="detail-sub">会真的执行每一步——发消息、提交表单、下单这类操作会真的发生。作用于当前浏览器标签；如果标签不在这个网站，会提示先打开它。</div>' +
+            '<div class="detail-sub">运行会在右侧拆分出一个浏览器标签，打开到这个快捷操作录制的起始页面，然后真的执行每一步——发消息、提交表单、下单这类操作会真的发生；你原来的页面不会被动。</div>' +
             '<div class="view-box" data-view-kind="recipe-run">' +
               steps + params +
               '<div class="re-actions">' +
-                '<button class="primary" data-run-go="1"' + (v.busy ? ' disabled' : '') + '>' + (v.done ? '再运行' : '运行') + '</button>' +
-                '<button class="ghost" data-view-close="1">' + (v.done ? '关闭' : '取消') + '</button>' +
+                '<button type="button" class="nbtn" data-view-close="1">' + (v.done ? '关闭' : '取消') + '</button>' +
+                '<button type="button" class="nbtn primary" data-run-go="1"' + (v.busy ? ' disabled' : '') + '>' +
+                  (v.busy ? '正在运行…' : (v.done ? '再运行一次' : '开始运行')) + '</button>' +
               '</div>' + out +
             '</div>'
           );
@@ -653,26 +811,49 @@
         function recipeEditHtml(site) {
           var ed = state.view.recipe;
           var html = '<div class="detail-head"><h2>编辑快捷操作</h2></div>';
+          html += '<div class="detail-sub">快捷操作是 AI 学会的一串步骤。平时不用改；只有某一步点不到了（比如网站改版）再来改它的「目标」。保存后旧版本会留在「历史」里，可以恢复。</div>';
           if (ed.lastError) {
             html += '<div class="re-warn">上次运行在第 ' + ed.lastError.step + ' 步失败：' +
               esc(ed.lastError.message || '（没有记录原因）') + '</div>';
           }
           html += '<div class="view-box" data-view-kind="recipe-edit">';
-          html += '<label class="re-name-label">名称<input class="re-name" value="' + esc(ed.name) + '"></label>';
+          html += '<div class="re-field"><span class="re-label">名称</span>' +
+            '<input class="re-name" value="' + esc(ed.name) + '" placeholder="起个好记的名字，如「切换到 Python 日榜」"></div>';
+          var kindNames = { click: '点击', fill: '填写', select: '选择', hover: '悬停', upload: '上传', wait: '等待' };
+          var kindHints = {
+            click: '在页面上点击这个元素',
+            fill: '在输入框里填入内容',
+            select: '在下拉框里选中一项',
+            hover: '把鼠标停在元素上',
+            upload: '把文件交给上传框',
+            wait: '原地等一会儿，让页面加载',
+          };
           for (var i = 0; i < ed.steps.length; i++) {
             var st = ed.steps[i];
             var hasValue = st.kind === 'fill' || st.kind === 'select';
             var bad = ed.lastError && ed.lastError.step === i + 1;
-            html +=
-              '<div class="re-step' + (bad ? ' bad' : '') + '" data-step="' + i + '" data-kind="' + esc(st.kind) + '">' +
-                '<span class="re-kind">' + esc(st.kind) + '</span>' +
-                '<input class="re-target" value="' + esc(st.target) + '" placeholder="目标: #id / [name=…] / role=… / text=…">' +
-                (hasValue ? '<input class="re-value" value="' + esc(st.value || '') + '" placeholder="值，如 {{1}}">' : '') +
-                '<input class="re-expect" value="' + esc(st.expect || '') + '" placeholder="预期（可空）">' +
-              '</div>';
+            html += '<div class="re-step step-card' + (bad ? ' bad' : '') + '" data-step="' + i + '" data-kind="' + esc(st.kind) + '">' +
+              '<div class="step-head">第 ' + (i + 1) + ' 步 · ' + esc(kindNames[st.kind] || st.kind) +
+                '<span class="step-hint">' + esc(kindHints[st.kind] || '') + '</span></div>';
+            if (st.kind === 'wait') {
+              html += '<div class="re-field"><span class="re-label">等待多久（毫秒，1000 = 1 秒）</span>' +
+                '<input class="re-target" value="' + esc(st.target) + '" placeholder="例如 800"></div>';
+            } else {
+              html += '<div class="re-field"><span class="re-label">目标（AI 找页面元素用的，一般不用改）</span>' +
+                '<input class="re-target" value="' + esc(st.target) + '" placeholder="例如 text=&quot;加载更多&quot; 或 a[href=&quot;/path&quot;]"></div>';
+            }
+            if (hasValue) {
+              html += '<div class="re-field"><span class="re-label">要填的内容</span>' +
+                '<input class="re-value" value="' + esc(st.value || '') + '" placeholder="例如 关键词，或 {{1}} 占位"></div>';
+            }
+            if (st.kind !== 'wait') {
+              html += '<div class="re-field"><span class="re-label">成功后应该看到（可不填）</span>' +
+                '<input class="re-expect" value="' + esc(st.expect || '') + '" placeholder="例如 页面出现「Language: Python」"></div>';
+            }
+            html += '</div>';
           }
-          html += '<div class="re-actions"><button class="primary" data-recipe-save="1">保存</button>' +
-            '<button class="ghost" data-view-close="1">取消</button></div></div>';
+          html += '<div class="re-actions"><button type="button" class="nbtn" data-view-close="1">取消</button>' +
+            '<button type="button" class="nbtn primary" data-recipe-save="1">保存修改</button></div></div>';
           return html;
         }
 
@@ -681,7 +862,7 @@
           var html = '<div class="detail-head"><h2>修订历史' + (rec ? ' · ' + esc(rec.name) : '') + '</h2></div>';
           if (!rec) {
             return html + '<div class="empty">这条快捷操作已经不在了</div>' +
-              '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+              '<div class="re-actions"><button type="button" class="nbtn" data-view-close="1">关闭</button></div>';
           }
           var revs = (rec.revisions || []).slice().reverse();
           html += '<div class="hint">手动编辑快捷操作后才会留下修订历史；恢复会回到那一版并记录一次新的修改。</div>';
@@ -690,9 +871,9 @@
             var rev = revs[i];
             html += '<div class="hist-row"><span class="when">' + esc(whenLabel(rev.at)) + '</span>' +
               '<span class="t">' + esc(rev.name || '（无名称）') + ' · ' + rev.steps.length + ' 步</span>' +
-              '<button data-recipe-restore="' + rev.at + '">恢复</button></div>';
+              '<button type="button" class="nbtn" data-recipe-restore="' + rev.at + '" title="回到这一版">恢复</button></div>';
           }
-          html += '<div class="re-actions"><button class="ghost" data-view-close="1">关闭</button></div>';
+          html += '<div class="re-actions"><button type="button" class="nbtn" data-view-close="1">关闭</button></div>';
           return html;
         }
 
@@ -777,10 +958,12 @@
 
         function renderSite(site) {
           if (state.view && state.view.origin === site.origin) {
-            if (state.view.kind === 'recipe-run') detail.innerHTML = recipeRunHtml(site);
-            else if (state.view.kind === 'recipe-edit') detail.innerHTML = recipeEditHtml(site);
-            else if (state.view.kind === 'recipe-history') detail.innerHTML = recipeHistoryHtml(site);
-            else if (state.view.kind === 'collection-run') detail.innerHTML = collectionRunHtml(site);
+            var viewHtml = '';
+            if (state.view.kind === 'recipe-run') viewHtml = recipeRunHtml(site);
+            else if (state.view.kind === 'recipe-edit') viewHtml = recipeEditHtml(site);
+            else if (state.view.kind === 'recipe-history') viewHtml = recipeHistoryHtml(site);
+            else if (state.view.kind === 'collection-run') viewHtml = collectionRunHtml(site);
+            detail.innerHTML = (state.error ? '<div class="banner">' + esc(state.error) + '</div>' : '') + viewHtml;
             return;
           }
           var groups = noteGroups(site);
@@ -800,29 +983,34 @@
           if (state.error) html += '<div class="banner">' + esc(state.error) + '</div>';
 
           // Pages known for this site (visited / recorded — not a crawl).
+          // Collapsed by default: ten rows push the site's memory below the fold.
           var pages = site.pages || [];
           if (pages.length) {
-            html += '<div class="group">🔗 去过的页面 · ' + pages.length + '</div>';
-            var shownPages = pages.slice(0, 10);
-            for (var pi = 0; pi < shownPages.length; pi++) {
-              var sp = shownPages[pi];
-              var spSrc = (sp.sources || []).filter(function (x) { return x !== '浏览'; })[0] || '';
-              var spFrom = '';
-              if (sp.discoveredFrom) {
-                var fromPath = String(sp.discoveredFrom).replace(/^https?:\/\/[^/]+/, '') || '/';
-                spFrom = ' · 从 ' + fromPath + (sp.discoveredBy ? '（' + sp.discoveredBy + '）' : '') + '过去';
+            html += '<button type="button" class="group-toggle" data-pages-toggle="1" aria-expanded="' +
+              (state.pagesOpen ? 'true' : 'false') + '">🔗 去过的页面 · ' + pages.length +
+              ' <span class="chev">' + (state.pagesOpen ? '▾' : '▸') + '</span></button>';
+            if (state.pagesOpen) {
+              var shownPages = pages.slice(0, 10);
+              for (var pi = 0; pi < shownPages.length; pi++) {
+                var sp = shownPages[pi];
+                var spSrc = (sp.sources || []).filter(function (x) { return x !== '浏览'; })[0] || '';
+                var spFrom = '';
+                if (sp.discoveredFrom) {
+                  var fromPath = String(sp.discoveredFrom).replace(/^https?:\/\/[^/]+/, '') || '/';
+                  spFrom = ' · 从 ' + fromPath + (sp.discoveredBy ? '（' + sp.discoveredBy + '）' : '') + '过去';
+                }
+                html +=
+                  '<div class="row page-row">' +
+                    '<div class="main"><div class="text">' + esc(sp.title || sp.url.replace(/^https?:\/\//, '')) + '</div>' +
+                    '<div class="meta">' + esc(sp.url.replace(/^https?:\/\//, '')) +
+                      (spSrc ? ' · ' + esc(spSrc) : '') + esc(spFrom) + '</div></div>' +
+                    '<div class="acts"><button class="open-btn" data-open-page="' + esc(sp.url) + '" title="在浏览器标签里打开">打开 ›</button></div>' +
+                  '</div>';
               }
-              html +=
-                '<div class="row page-row">' +
-                  '<div class="main"><div class="text">' + esc(sp.title || sp.url.replace(/^https?:\/\//, '')) + '</div>' +
-                  '<div class="meta">' + esc(sp.url.replace(/^https?:\/\//, '')) +
-                    (spSrc ? ' · ' + esc(spSrc) : '') + esc(spFrom) + '</div></div>' +
-                  '<div class="acts"><button class="open-btn" data-open-page="' + esc(sp.url) + '" title="在浏览器标签里打开">打开 ›</button></div>' +
-                '</div>';
-            }
-            if (pages.length > shownPages.length) {
-              html += '<div class="hint">还有 ' + (pages.length - shownPages.length) +
-                ' 个页面未列出（可让 AI 用 browser_site_pages 查询或搜索）。</div>';
+              if (pages.length > shownPages.length) {
+                html += '<div class="hint">还有 ' + (pages.length - shownPages.length) +
+                  ' 个页面未列出（可让 AI 用 browser_site_pages 查询或搜索）。</div>';
+              }
             }
           }
 
@@ -839,19 +1027,36 @@
           var recs = site.recipes || [];
           if (recs.length) {
             html += '<div class="group">⚡ 快捷操作 · ' + recs.length + '</div>';
-            html += '<div class="hint">同一个操作在本站成功做完两次会存成快捷操作；可以在这里 ▶ 运行（作用于当前浏览器标签）、编辑或删除。</div>';
+            html += '<div class="hint">同一个操作在本站成功做完两次会自动存成快捷操作；点「运行」会先列出步骤，确认后才真的执行（作用于当前浏览器标签）。</div>';
             for (var ri = 0; ri < recs.length; ri++) {
               var rec = recs[ri];
-              var recState = rec.failures >= 2 ? ' · 已过时' : '';
-              var recBroke = rec.lastError ? ' · 上次第 ' + rec.lastError.step + ' 步失败' : '';
-              html += '<div class="row">' +
-                '<div class="main"><div class="text">' + esc(rec.name) + '</div>' +
-                '<div class="meta">' + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' + esc(recBroke + recState) + '</div></div>' +
-                '<div class="acts">' +
-                  '<button data-recipe-run="' + esc(rec.id) + '" title="运行这条快捷操作（真的执行每一步）">▶</button>' +
-                  '<button data-recipe-history="' + esc(rec.id) + '" title="修订历史（可恢复）">↺</button>' +
-                  '<button data-recipe-edit="' + esc(rec.id) + '" title="编辑这条快捷操作">✎</button>' +
-                  '<button data-recipe-del="' + esc(rec.id) + '" title="删除这个快捷操作">✕</button>' +
+              var recSteps = (rec.steps || []).map(recipeStepLabel).filter(Boolean).join(' → ');
+              var recRevCount = (rec.revisions || []).length;
+              var recTag = rec.failures >= 2
+                ? '<span class="tag bad">已过时</span>'
+                : rec.lastError
+                  ? '<span class="tag bad">上次第 ' + rec.lastError.step + ' 步失败</span>'
+                  : '<span class="tag ai">AI 自动学会</span>';
+              var recActs;
+              if (state.confirmDeleteRecipeId === rec.id) {
+                recActs = '<span class="del-confirm-text">删除后不可恢复</span>' +
+                  '<button type="button" class="nbtn danger-solid" data-recipe-del="' + esc(rec.id) + '">确认删除</button>' +
+                  '<button type="button" class="nbtn" data-recipe-del-cancel="' + esc(rec.id) + '">取消</button>';
+              } else {
+                recActs =
+                  '<button type="button" class="nbtn" data-recipe-run="' + esc(rec.id) + '" title="先看步骤，确认后再执行">运行</button>' +
+                  '<button type="button" class="nbtn" data-recipe-history="' + esc(rec.id) + '" title="查看以前的版本，可恢复">历史' + (recRevCount ? ' · ' + recRevCount : '') + '</button>' +
+                  '<button type="button" class="nbtn" data-recipe-edit="' + esc(rec.id) + '" title="修改名称或步骤">编辑</button>' +
+                  '<button type="button" class="nbtn danger" data-recipe-del-ask="' + esc(rec.id) + '" title="删除这个快捷操作">删除</button>';
+              }
+              html += '<div class="row recipe-row' + (rec.failures >= 2 ? ' note-off' : '') + '">' +
+                '<div class="main">' +
+                  '<div class="text">' + esc(rec.name) + '</div>' +
+                  '<div class="meta">' + rec.steps.length + ' 步 · 用过 ' + rec.uses + ' 次' +
+                    (rec.lastOk ? ' · 最近成功 ' + esc(whenLabel(rec.lastOk)) : '') + '</div>' +
+                  (recSteps ? '<div class="meta steps">' + esc(recSteps) + '</div>' : '') +
+                  '<div class="note-foot"><div class="meta">' + recTag + '</div>' +
+                    '<div class="acts note-acts">' + recActs + '</div></div>' +
                 '</div></div>';
             }
           }
@@ -875,23 +1080,38 @@
             }
           }
 
+          // Failure ledger: diagnostics only — not a shortcut, not injected.
+          // Folded by default so the site's memory and shortcuts stay on top.
           var fails = site.runs.filter(function (r) { return !r.ok; }).slice(0, 5);
           if (fails.length) {
-            html += '<div class="group warn">最近失败的操作 · ' + fails.length + '</div>';
-            for (var f = 0; f < fails.length; f++) {
-              var run = fails[f];
-              var used = (run.injected || []).map(function (id) {
-                var hit = site.notes.filter(function (n) { return n.id === id; })[0];
-                return hit ? hit.text : id;
-              }).slice(0, 2).join('、');
-              html += '<div class="run">' +
-                '<div class="where">第 ' + run.failedStep + ' 步失败：' + esc(run.error || '（没有记录原因）') + '</div>' +
-                '<div class="meta">' + esc(whenLabel(run.at)) + (run.recipeName ? ' · 快捷操作「' + esc(run.recipeName) + '」' : ' · 临时操作') + '</div>' +
-                '<div class="meta">' + (used ? '当时带着记忆：' + esc(used) : '当时没有注入记忆') + '</div>' +
-                '</div>';
+            html += '<button type="button" class="group-toggle warn" data-runs-toggle="1" aria-expanded="' +
+              (state.runsOpen ? 'true' : 'false') + '">⚠ 没成功的操作 · ' + fails.length +
+              ' <span class="chev">' + (state.runsOpen ? '▾' : '▸') + '</span></button>';
+            if (state.runsOpen) {
+              html += '<div class="hint">这些是 AI 尝试操作时没成功的记录，只用来排查问题：不会被当成快捷操作复用，也不会进入 AI 的提示词。</div>';
+              for (var f = 0; f < fails.length; f++) {
+                var run = fails[f];
+                var used = (run.injected || []).map(function (id) {
+                  var hit = site.notes.filter(function (n) { return n.id === id; })[0];
+                  return hit ? hit.text : id;
+                }).slice(0, 2).join('、');
+                html += '<div class="run">' +
+                  '<div class="where">第 ' + run.failedStep + ' 步没做成：' + esc(run.error || '（没有记录原因）') + '</div>' +
+                  '<div class="meta">' + esc(whenLabel(run.at)) + (run.recipeName ? ' · 快捷操作「' + esc(run.recipeName) + '」' : ' · AI 临时尝试') + '</div>' +
+                  '<div class="meta">' + (used ? '当时带上了记忆：' + esc(used) : '当时没有用到记忆') + '</div>' +
+                  '</div>';
+              }
             }
           }
           detail.innerHTML = html;
+          var ed = detail.querySelector('.edit-input');
+          if (ed) autoGrowNoteEditor(ed);
+        }
+
+        function autoGrowNoteEditor(el) {
+          if (!el) return;
+          el.style.height = 'auto';
+          el.style.height = Math.max(76, el.scrollHeight + 2) + 'px';
         }
 
         function addNote() {
@@ -1043,6 +1263,10 @@
           if (!target) return false;
           state.siteFilter = target.siteEnabled === false ? 'unfav' : 'fav';
           state.sel = { kind: 'site', origin: target.origin };
+          state.pagesOpen = false;
+          state.runsOpen = false;
+          state.confirmDeleteNoteId = '';
+          state.confirmDeleteRecipeId = '';
           state.view = null;
           state.editingNoteId = '';
           state.noteEditDraft = '';
@@ -1159,9 +1383,12 @@
             .then(function (res) {
               if (res && res.ok) {
                 state.view = null;
+                state.error = '';
                 return refresh();
               }
-              fail((res && res.error) || '保存失败');
+              var saveErr = (res && res.error) || '保存失败';
+              if (saveErr === 'empty steps') saveErr = '至少要有一步：每步的「目标」不能为空';
+              fail(saveErr);
             })
             .catch(fail);
         }
@@ -1216,6 +1443,10 @@
           var siteBtn = e.target.closest ? e.target.closest('[data-site]') : null;
           if (siteBtn) {
             state.sel = { kind: 'site', origin: siteBtn.getAttribute('data-site') };
+            state.pagesOpen = false;
+            state.runsOpen = false;
+            state.confirmDeleteNoteId = '';
+            state.confirmDeleteRecipeId = '';
             state.editingNoteId = '';
             state.noteEditDraft = '';
             state.historyNoteId = '';
@@ -1254,6 +1485,16 @@
           var siteOfView = selectedSite();
 
           // ── ported site-experience views (run / edit / history / pages) ──
+          if ((btn = t.closest ? t.closest('[data-pages-toggle]') : null)) {
+            state.pagesOpen = !state.pagesOpen;
+            renderDetail();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-runs-toggle]') : null)) {
+            state.runsOpen = !state.runsOpen;
+            renderDetail();
+            return;
+          }
           if ((btn = t.closest ? t.closest('[data-view-close]') : null)) {
             state.view = null;
             state.error = '';
@@ -1272,6 +1513,7 @@
           if ((btn = t.closest ? t.closest('[data-recipe-run]') : null)) {
             var rr = siteOfView && recipeOf(siteOfView, btn.getAttribute('data-recipe-run'));
             if (!rr) return;
+            state.confirmDeleteRecipeId = '';
             state.view = {
               origin: siteOfView.origin,
               kind: 'recipe-run',
@@ -1292,6 +1534,7 @@
           if ((btn = t.closest ? t.closest('[data-recipe-edit]') : null)) {
             var re = siteOfView && recipeOf(siteOfView, btn.getAttribute('data-recipe-edit'));
             if (!re) return;
+            state.confirmDeleteRecipeId = '';
             state.view = {
               origin: siteOfView.origin,
               kind: 'recipe-edit',
@@ -1310,6 +1553,7 @@
           }
           if ((btn = t.closest ? t.closest('[data-recipe-history]') : null)) {
             if (!siteOfView) return;
+            state.confirmDeleteRecipeId = '';
             state.view = {
               origin: siteOfView.origin,
               kind: 'recipe-history',
@@ -1325,7 +1569,7 @@
             req('recipes.restore', {
               id: histId,
               at: Number(btn.getAttribute('data-recipe-restore')),
-            }).then(function () { return refresh(); }).catch(fail);
+            }).then(function () { state.error = ''; return refresh(); }).catch(fail);
             return;
           }
           if ((btn = t.closest ? t.closest('[data-recipe-save]') : null)) {
@@ -1364,9 +1608,20 @@
           }
 
           // ── notes ──
+          if ((btn = t.closest ? t.closest('[data-recipe-del-ask]') : null)) {
+            state.confirmDeleteRecipeId = btn.getAttribute('data-recipe-del-ask');
+            state.confirmDeleteNoteId = '';
+            render();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-recipe-del-cancel]') : null)) {
+            state.confirmDeleteRecipeId = '';
+            render();
+            return;
+          }
           if ((btn = t.closest ? t.closest('[data-recipe-del]') : null)) {
             req('recipes.delete', { id: btn.getAttribute('data-recipe-del') })
-              .then(refresh).catch(fail);
+              .then(function () { state.confirmDeleteRecipeId = ''; return refresh(); }).catch(fail);
             return;
           }
           if ((btn = t.closest ? t.closest('[data-collect-del]') : null)) {
@@ -1384,16 +1639,30 @@
               .then(refresh).catch(fail);
             return;
           }
+          if ((btn = t.closest ? t.closest('[data-mem-del-ask]') : null)) {
+            state.confirmDeleteNoteId = btn.getAttribute('data-mem-del-ask');
+            state.editingNoteId = '';
+            state.noteEditDraft = '';
+            render();
+            return;
+          }
+          if ((btn = t.closest ? t.closest('[data-mem-del-cancel]') : null)) {
+            state.confirmDeleteNoteId = '';
+            render();
+            return;
+          }
           if ((btn = t.closest ? t.closest('[data-mem-del]') : null)) {
             req('siteMemory.remove', { id: btn.getAttribute('data-mem-del') })
-              .then(refresh).catch(fail);
+              .then(function () { state.confirmDeleteNoteId = ''; return refresh(); }).catch(fail);
             return;
           }
           if ((btn = t.closest ? t.closest('[data-mem-toggle]') : null)) {
             var site = selectedSite();
             var id = btn.getAttribute('data-mem-toggle');
             var note = site && site.notes.filter(function (n) { return n.id === id; })[0];
-            req('siteMemory.update', { id: id, enabled: !(note && note.enabled === false) })
+            state.confirmDeleteNoteId = '';
+            // Flip the current state: enabled → false (停用), false → true (启用).
+            req('siteMemory.update', { id: id, enabled: note ? note.enabled === false : true })
               .then(refresh).catch(fail);
             return;
           }
@@ -1403,12 +1672,23 @@
             var editTarget = editSite && editSite.notes.filter(function (n) { return n.id === state.editingNoteId; })[0];
             state.noteEditDraft = editTarget ? editTarget.text : '';
             state.historyNoteId = '';
+            state.confirmDeleteNoteId = '';
             render();
+            var editInput = detail.querySelector('.edit-input');
+            if (editInput) {
+              editInput.focus();
+              var endPos = editInput.value.length;
+              editInput.setSelectionRange(endPos, endPos);
+              autoGrowNoteEditor(editInput);
+            }
             return;
           }
           if ((btn = t.closest ? t.closest('[data-mem-history]') : null)) {
-            state.historyNoteId = btn.getAttribute('data-mem-history');
+            var histId = btn.getAttribute('data-mem-history');
+            state.historyNoteId = state.historyNoteId === histId ? '' : histId;
             state.editingNoteId = '';
+            state.noteEditDraft = '';
+            state.confirmDeleteNoteId = '';
             render();
             return;
           }
@@ -1512,6 +1792,7 @@
           if (!el || !el.classList) return;
           if (el.classList.contains('edit-input') && state.editingNoteId) {
             state.noteEditDraft = el.value;
+            autoGrowNoteEditor(el);
             return;
           }
           if (state.view) {
@@ -1575,6 +1856,35 @@
             if (note) note.textContent = ok ? '已复制到剪贴板' : '复制失败，可稍后重试';
           }).catch(fail);
         }
+        detail.addEventListener('keydown', function (e) {
+          var el = e.target;
+          if (!el || !el.classList) return;
+          if (el.classList.contains('edit-input')) {
+            if (e.isComposing) return;
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              var saveBtn = detail.querySelector('.edit-save');
+              if (saveBtn) saveBtn.click();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              var cancelBtn = detail.querySelector('.edit-cancel');
+              if (cancelBtn) cancelBtn.click();
+            }
+            return;
+          }
+          if (e.key === 'Escape' && state.view) {
+            state.view = null;
+            state.error = '';
+            render();
+            return;
+          }
+          if (e.key === 'Escape' && (state.confirmDeleteNoteId || state.confirmDeleteRecipeId)) {
+            state.confirmDeleteNoteId = '';
+            state.confirmDeleteRecipeId = '';
+            render();
+          }
+        });
+
         memBar.addEventListener('click', function (e) {
           if (e.target.closest && e.target.closest('#mem-export')) exportExperience();
         });

@@ -3443,12 +3443,17 @@ function hostTabOfIdentity(identity, sessionId) {
   return void 0;
 }
 __name(hostTabOfIdentity, "hostTabOfIdentity");
-async function showEngine(ctx, engineTabId, focus, sessionId) {
+async function showEngine(ctx, engineTabId, focus, sessionId, split = false) {
   if (!engineTabId) return;
   const hostTab = hostOfEngine(engineTabId);
   const sameSession = hostTab ? sessionOfHost(hostTab) === (sessionId ?? panelSession) : false;
   if (hostTab && sameSession) {
-    await ctx.call("panel.focusTab", { panelId: "browser", tabId: hostTab, focus }).catch(() => {
+    await ctx.call("panel.focusTab", {
+      panelId: "browser",
+      tabId: hostTab,
+      focus,
+      ...split ? { split: true } : {}
+    }).catch(() => {
     });
     return;
   }
@@ -3470,7 +3475,8 @@ async function showEngine(ctx, engineTabId, focus, sessionId) {
     panelId: "browser",
     focus,
     params: { engineTabId },
-    ...identity ? { identity } : {}
+    ...identity ? { identity } : {},
+    ...split ? { split: true } : {}
   }).catch(() => {
   });
 }
@@ -6088,6 +6094,10 @@ plugin({
         const beforeSteps = target.steps.map((s) => ({ ...s }));
         const name = String(params.name ?? "").trim();
         if (name) target.name = name.slice(0, 40);
+        if (Array.isArray(params.paths)) {
+          const paths = params.paths.map((x) => String(x ?? "").trim()).filter((p) => p.startsWith("/")).slice(0, 3);
+          if (paths.length) target.paths = paths;
+        }
         if (Array.isArray(params.steps)) {
           const allowed = /* @__PURE__ */ new Set(["fill", "select", "click", "upload", "hover", "wait"]);
           const cleaned = [];
@@ -6158,18 +6168,6 @@ plugin({
         if (!siteEnabled(rec.site)) {
           return { ok: false, locked: true, error: memoryDisabledReason(rec.site) };
         }
-        const tabId = targetTabId(key) ?? (lastBrowserHost ? engineOfHost(lastBrowserHost) : void 0);
-        if (!tabId) return { ok: false, error: "\u8FD8\u6CA1\u6709\u6253\u5F00\u7F51\u9875\u7684\u6D4F\u89C8\u5668\u6807\u7B7E" };
-        const here = await ctx.call("browser.getUrl", { tabId });
-        const whereUrl = here?.url ?? "";
-        const where = originOfUrl(whereUrl);
-        if (!where || siteOf(whereUrl) !== rec.site) {
-          return {
-            ok: false,
-            error: `\u8FD9\u6761\u914D\u65B9\u662F\u7ED9 ${rec.site} \u7528\u7684\uFF0C\u5F53\u524D\u9875\u9762\u4E0D\u5728\u8FD9\u4E2A\u7AD9\u70B9`,
-            site: rec.site
-          };
-        }
         const raw = params.values && typeof params.values === "object" ? params.values : {};
         const values = {};
         for (const k of Object.keys(raw)) values[k] = String(raw[k] ?? "");
@@ -6183,14 +6181,22 @@ plugin({
         if (needFiles.length) {
           return { ok: false, error: `\u7B2C ${needFiles.join("\u3001")} \u6B65\u8981\u4E0A\u4F20\u6587\u4EF6\uFF0C\u5148\u586B\u597D\u672C\u5730\u6587\u4EF6\u8DEF\u5F84`, needFiles };
         }
-        if (where !== rec.origin) {
-          const startPath = rec.paths[0] || "/";
-          await ctx.call(
-            "browser.navigate",
-            { url: `${rec.origin}${startPath}`, tabId },
-            { timeoutMs: NAVIGATE_TIMEOUT_MS }
-          );
-        }
+        const startPath = rec.paths[0] || "/";
+        const startUrl = `${rec.origin}${startPath}`;
+        const created = await ctx.call("browser.newTab", { sessionId: key });
+        const tabId = String(created?.tabId ?? "");
+        if (!tabId) return { ok: false, error: "\u6253\u4E0D\u5F00\u65B0\u7684\u6D4F\u89C8\u5668\u6807\u7B7E" };
+        const b = bucketFor(key);
+        if (!b.tabs.some((t) => t.id === tabId)) b.tabs.push({ id: tabId, url: "", title: "" });
+        await showEngine(ctx, tabId, true, key === "default" ? panelSession : key, true).catch(
+          () => {
+          }
+        );
+        await ctx.call(
+          "browser.navigate",
+          { url: startUrl, tabId },
+          { timeoutMs: NAVIGATE_TIMEOUT_MS }
+        );
         const steps = rec.steps.map((st, i) => {
           const value = String(st.value ?? "").replace(/\{\{\d+\}\}/g, (m) => values[m] ?? "");
           if (st.kind === "click") return { click: st.target };
@@ -7080,6 +7086,10 @@ async function handleTool(name, params, ctx, call, telemetry) {
           }
         }
       }
+      const startInfo = await ctx.call(
+        "browser.getUrl",
+        tid ? { tabId: tid } : {}
+      ).catch(() => null);
       const actStartedAt = Date.now();
       for (let i = 0; i < steps.length; i++) {
         const step = steps[i] && typeof steps[i] === "object" ? steps[i] : {};
@@ -7155,9 +7165,9 @@ async function handleTool(name, params, ctx, call, telemetry) {
           ctx,
           steps,
           effects,
-          state?.url,
+          startInfo?.url || state?.url,
           explicitName || void 0,
-          state?.title,
+          startInfo?.title || state?.title,
           tid,
           creditedId,
           Boolean(explicitName)

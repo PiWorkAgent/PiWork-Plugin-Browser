@@ -1968,5 +1968,55 @@ check(
   JSON.stringify(panelSent),
 );
 
+// ── manual shortcut run: fresh tab + right split + recorded start page ──
+const runTarget = (store[RECIPES_KEY] ?? []).find((r) => r.status === 'active');
+const runStart = `${runTarget.origin}${runTarget.paths[0] || '/'}`;
+const usesBeforeRun = runTarget.uses;
+const callsBeforeRun = calls.length;
+const manualRun = await panelRequest('rk1', 'recipes.run', { id: runTarget.id });
+const manualCalls = calls.slice(callsBeforeRun);
+const createdRunTab = smokeTab.id;
+check(
+  'a manual run opens its own browser tab and starts from the recorded page',
+  manualRun?.result?.ok === true &&
+    manualCalls.some((c) => c.method === 'browser.newTab') &&
+    manualCalls.some(
+      (c) =>
+        c.method === 'browser.navigate' &&
+        c.params.url === runStart &&
+        c.params.tabId === createdRunTab,
+    ),
+  JSON.stringify({ result: manualRun?.result, calls: manualCalls.map((c) => [c.method, c.params]) }),
+);
+check(
+  'the run tab is surfaced in the browser panel asking for a right split',
+  manualCalls.some(
+    (c) =>
+      c.method === 'panel.open' &&
+      c.params?.panelId === 'browser' &&
+      c.params?.focus === true &&
+      c.params?.split === true &&
+      c.params?.params?.engineTabId === createdRunTab,
+  ),
+  JSON.stringify(manualCalls.map((c) => [c.method, c.params])),
+);
+check(
+  'the manual run counts as a success for the shortcut',
+  store[RECIPES_KEY].find((r) => r.id === runTarget.id)?.uses === usesBeforeRun + 1,
+  JSON.stringify(store[RECIPES_KEY].find((r) => r.id === runTarget.id)),
+);
+await panelRequest('rk2', 'recipes.update', { id: runTarget.id, paths: ['/manual-start'] });
+check(
+  'recipes.update can correct the recorded start path',
+  store[RECIPES_KEY].find((r) => r.id === runTarget.id)?.paths?.[0] === '/manual-start',
+  JSON.stringify(store[RECIPES_KEY].find((r) => r.id === runTarget.id)?.paths),
+);
+await panelRequest('rk3', 'recipes.delete', { id: runTarget.id });
+check(
+  'a shortcut can be deleted from the panel',
+  !store[RECIPES_KEY].some((r) => r.id === runTarget.id),
+  JSON.stringify(store[RECIPES_KEY]),
+);
+
 console.log(`\n${failures === 0 ? '✓ all checks passed' : `✗ ${failures} check(s) failed`}`);
 process.exit(failures ? 1 : 0);
