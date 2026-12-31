@@ -23,11 +23,13 @@
         "entry": "./ui/index.html",
         "keepAlive": "lru",
         "scope": "session",
-        "multiInstance": true
+        "multiInstance": true,
+        "description": "内嵌浏览器：这里显示的就是 AI 正在操作的页面；地址栏可收藏/查历史，选词可翻译、解释。"
       },
       {
         "id": "memory",
-        "title": "记忆中心",
+        "title": "站点记忆",
+        "description": "规则：收藏的网站，AI 操作成功后会自动记住有用的事实和操作；没收藏的网站，每次像第一次来，不读不写也不做采集。",
         "icon": "knowledge",
         "entry": "./ui/memory.html",
         "keepAlive": "lru",

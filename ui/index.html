@@ -1096,7 +1096,7 @@
       <label id="sel-wrap" title="开启后,在网页里选中文字会在选区下方弹出操作条">
         <input type="checkbox" id="chk-sel" /> 划词
       </label>
-      <button id="btn-memory" title="所有网站的 AI 记忆、快捷操作和高级规则">全部网站</button>
+      <button id="btn-memory" title="所有站点的 AI 记忆、快捷操作和高级规则">站点记忆</button>
       <button id="btn-clear" title="删除全部历史记录">清空历史</button>
     </div>
   </div>
@@ -1117,8 +1117,8 @@
     <div id="nt-favs" class="nt-grid"></div>
     <div id="nt-empty" class="nt-empty" hidden>收藏的网页会出现在这里。打开一个网页，点地址栏右侧的 ★ 收藏。</div>
     <button id="nt-memory" class="nt-center" type="button">
-      <span class="nt-title">🌐 全部网站</span>
-      <span class="nt-url">所有网站的记忆 · 快捷操作 · 高级规则</span>
+      <span class="nt-title">🌐 站点记忆</span>
+      <span class="nt-url">所有站点的记忆 · 快捷操作 · 高级规则</span>
     </button>
   </div>
 
@@ -1959,7 +1959,7 @@
           window.piSDK.request('notices.dismiss', { id: oId }).catch(function () {});
           state.notices = state.notices.filter(function (n) { return n.id !== oId; });
           renderMemoryBanner();
-          // The site's memory now lives in 全部网站: jump straight to it.
+          // The site's memory now lives in 站点记忆: jump straight to it.
           act('memory.openCenter', { site: (openNotice && openNotice.site) || state.site });
         }
       });
@@ -2109,7 +2109,7 @@
       window.piSDK.onMessage(function (msg) {
         if (!msg || !msg.event || !msg.data) return;
         // Events carry the target panel instance's tabId. A broadcast meant
-        // for another mounted panel (e.g. 全部网站) can also arrive on this
+        // for another mounted panel (e.g. 站点记忆) can also arrive on this
         // port; applying its tabs/url would flip this pane between two states
         // and make the native page flash. Ignore anything addressed elsewhere.
         if (msg.tabId && window.piSDK.tabId && msg.tabId !== window.piSDK.tabId) return;

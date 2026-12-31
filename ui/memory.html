@@ -3,25 +3,33 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>全部网站 · 网站经验</title>
+    <title>站点记忆</title>
     <style>
       :root {
-        --bg: hsl(var(--background, 222 19% 7%));
-        --card: hsl(var(--card, 222 15% 11%));
-        --fg: hsl(var(--foreground, 220 21% 92%));
-        --muted: hsl(var(--muted-foreground, 217 9% 59%));
-        --border: hsl(var(--border, 218 14% 20%));
-        --accent: hsl(var(--accent, 221 19% 17%));
-        --ring: hsl(var(--ring, 218 100% 65%));
-        --danger: hsl(var(--destructive, 0 70% 62%));
-        --ok: hsl(145 45% 55%);
+        /* Prefixed tokens: the host injects raw HSL triplets under the short
+           names (--border, --accent, --muted, --ring...), which overrides a
+           stylesheet definition using the same name and makes `color:
+           var(--c-border)` invalid. Derive real colors from the host tokens. */
+        --c-bg: hsl(var(--background, 222 19% 7%));
+        --c-card: hsl(var(--card, 222 15% 11%));
+        --c-fg: hsl(var(--foreground, 220 21% 92%));
+        --c-muted: hsl(var(--muted-foreground, 217 9% 59%));
+        --c-border: hsl(var(--border, 218 14% 20%));
+        --c-accent: hsl(var(--accent, 221 19% 17%));
+        --c-ring: hsl(var(--ring, 218 100% 65%));
+        --c-danger: hsl(var(--destructive, 0 70% 62%));
+        --c-ok: hsl(145 45% 55%);
+        --c-surface: color-mix(in srgb, var(--c-fg) 2.5%, var(--c-bg));
+        --c-surface-2: color-mix(in srgb, var(--c-fg) 5%, var(--c-bg));
+        --c-hairline: color-mix(in srgb, var(--c-fg) 10%, transparent);
+        --c-ring-soft: color-mix(in srgb, var(--c-ring) 18%, transparent);
       }
       * { box-sizing: border-box; }
       html, body { height: 100%; }
       body {
         margin: 0;
-        background: var(--bg);
-        color: var(--fg);
+        background: var(--c-bg);
+        color: var(--c-fg);
         font: 12px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
         display: flex;
         flex-direction: column;
@@ -32,14 +40,14 @@
         align-items: center;
         gap: 10px;
         padding: 10px 14px;
-        border-bottom: 1px solid var(--border);
+        border-bottom: 1px solid var(--c-border);
       }
       header h1 { font-size: 13px; font-weight: 600; margin: 0; flex: none; }
       header .spacer { flex: 1; }
       input, button, textarea { font: inherit; color: inherit; }
       input[type='text'], input[type='search'], textarea {
         background: transparent;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 5px;
         padding: 4px 7px;
         min-width: 0;
@@ -47,15 +55,15 @@
       input:focus, textarea:focus { outline: 1px solid hsl(var(--ring, 218 100% 65%)); border-color: transparent; }
       button {
         background: transparent;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 5px;
         padding: 3px 10px;
         cursor: pointer;
       }
-      button:hover { background: var(--accent); }
+      button:hover { background: var(--c-accent); }
       button.primary { border-color: hsl(var(--ring, 218 100% 65%)); }
       button.ghost { border-color: transparent; }
-      button.danger { color: var(--danger); }
+      button.danger { color: var(--c-danger); }
       button:disabled { opacity: 0.5; cursor: default; }
       #search { flex: 1; max-width: 340px; }
       #mem-bar {
@@ -64,19 +72,19 @@
         align-items: center;
         gap: 6px;
         padding: 6px 14px;
-        border-bottom: 1px solid var(--border);
+        border-bottom: 1px solid var(--c-border);
         font-size: 11px;
-        color: var(--muted);
+        color: var(--c-muted);
         flex-wrap: wrap;
       }
-      #mem-bar button.on { border-color: hsl(var(--ring, 218 100% 65%)); color: var(--fg); }
+      #mem-bar button.on { border-color: hsl(var(--ring, 218 100% 65%)); color: var(--c-fg); }
       #mem-bar .spacer { flex: 1; }
-      #mem-bar #mem-bar-note { color: var(--muted); }
+      #mem-bar #mem-bar-note { color: var(--c-muted); }
       main { flex: 1; min-height: 0; display: flex; }
       aside {
         flex: none;
         width: 230px;
-        border-right: 1px solid var(--border);
+        border-right: 1px solid var(--c-border);
         overflow-y: auto;
         padding-bottom: 20px;
       }
@@ -84,7 +92,7 @@
         padding: 10px 14px 4px;
         font-size: 10.5px;
         letter-spacing: 0.02em;
-        color: var(--muted);
+        color: var(--c-muted);
         user-select: none;
       }
       .item {
@@ -97,8 +105,8 @@
         background: transparent;
         cursor: pointer;
       }
-      .item:hover { background: var(--accent); }
-      .item.on { background: var(--accent); }
+      .item:hover { background: var(--c-accent); }
+      .item.on { background: var(--c-accent); }
       .item .t {
         display: block;
         font-size: 12.5px;
@@ -109,34 +117,34 @@
       .item .s {
         display: block;
         font-size: 10.5px;
-        color: var(--muted);
+        color: var(--c-muted);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .item.dim .t { color: var(--muted); }
+      .item.dim .t { color: var(--c-muted); }
       #detail { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 18px 40px; }
       .detail-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 2px; }
       .detail-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
-      .detail-head .badge { font-size: 10.5px; color: var(--muted); }
-      .detail-sub { color: var(--muted); font-size: 11px; margin-bottom: 14px; }
-      .group { margin: 16px 0 6px; font-size: 11px; color: var(--muted); }
-      .group.warn { color: var(--danger); }
+      .detail-head .badge { font-size: 10.5px; color: var(--c-muted); }
+      .detail-sub { color: var(--c-muted); font-size: 11px; margin-bottom: 14px; }
+      .group { margin: 16px 0 6px; font-size: 11px; color: var(--c-muted); }
+      .group.warn { color: var(--c-danger); }
       .row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; border-bottom: 1px solid hsl(var(--border, 218 14% 20%) / 0.45); }
       .row:last-child { border-bottom: none; }
       .row .main { flex: 1; min-width: 0; }
       .row .text { font-size: 12.5px; word-break: break-word; }
-      .row .meta { font-size: 10.5px; color: var(--muted); word-break: break-word; }
-      .row .meta.bad { color: var(--danger); }
+      .row .meta { font-size: 10.5px; color: var(--c-muted); word-break: break-word; }
+      .row .meta.bad { color: var(--c-danger); }
       .row .acts { flex: none; display: flex; gap: 2px; }
-      .row .acts button:not(.nbtn) { border: none; padding: 1px 6px; border-radius: 4px; color: var(--muted); }
-      .row .acts button:not(.nbtn):hover { background: var(--accent); color: var(--fg); }
-      .empty { color: var(--muted); padding: 18px 0; text-align: center; font-size: 12px; }
+      .row .acts button:not(.nbtn) { border: none; padding: 1px 6px; border-radius: 4px; color: var(--c-muted); }
+      .row .acts button:not(.nbtn):hover { background: var(--c-accent); color: var(--c-fg); }
+      .empty { color: var(--c-muted); padding: 18px 0; text-align: center; font-size: 12px; }
       .banner {
         padding: 7px 10px;
         border-radius: 6px;
         background: hsl(var(--destructive, 0 70% 50%) / 0.12);
-        color: var(--danger);
+        color: var(--c-danger);
         margin-bottom: 12px;
         font-size: 11px;
       }
@@ -144,16 +152,16 @@
       .add input { flex: 1; }
       .run {
         padding: 8px 10px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 6px;
         margin-bottom: 6px;
       }
-      .run .where { color: var(--danger); font-size: 11.5px; }
-      .run .meta { color: var(--muted); font-size: 10.5px; }
+      .run .where { color: var(--c-danger); font-size: 11.5px; }
+      .run .meta { color: var(--c-muted); font-size: 10.5px; }
       .hist { margin: 6px 0 10px 16px; }
       .hist-row { display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 2px 0; }
-      .hist-row .when { flex: none; color: var(--muted); }
-      .hist-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+      .hist-row .when { flex: none; color: var(--c-muted); }
+      .hist-row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-muted); }
       .editbox { display: flex; gap: 6px; margin: 6px 0; }
       .editbox input { flex: 1; }
       .wf-editor { margin-top: 10px; }
@@ -163,27 +171,29 @@
       .wf-step .site { width: 140px; flex: none; }
       .wf-step .text { flex: 1; min-width: 0; }
       .wf-step .recipe { width: 120px; flex: none; }
-      .wf-step .x { flex: none; border: none; color: var(--muted); padding: 1px 6px; }
+      .wf-step .x { flex: none; border: none; color: var(--c-muted); padding: 1px 6px; }
       .wf-actions { display: flex; gap: 8px; margin-top: 10px; }
-      .hint { color: var(--muted); font-size: 10.5px; margin: 4px 0 10px; }
-      .chip { display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); margin-left: 4px; }
+      .hint { color: var(--c-muted); font-size: 10.5px; margin: 4px 0 10px; }
+      .chip { display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--c-border); color: var(--c-muted); margin-left: 4px; }
 
-      /* ── 全部网站 redesign ── */
+      /* ── 站点记忆 redesign ── */
       header {
         padding: 12px 18px;
         gap: 12px;
-        background: var(--card);
+        background: var(--c-card);
       }
-      header .brand { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      header .brand { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
       header h1 { font-size: 15px; font-weight: 650; letter-spacing: 0.01em; }
-      header .sub { font-size: 11px; color: var(--muted); }
+      .brand-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      #mem-export { flex: none; }
+      header .sub { font-size: 11px; color: var(--c-muted); }
       #search {
         flex: 1;
         max-width: 360px;
         height: 30px;
         padding: 0 10px;
         border-radius: 8px;
-        background: var(--bg);
+        background: var(--c-bg);
       }
       #search:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
       button {
@@ -194,16 +204,16 @@
       }
       button.primary { background: hsl(var(--ring, 218 100% 65%)); border-color: transparent; color: #fff; font-weight: 500; }
       button.primary:hover { filter: brightness(1.06); background: hsl(var(--ring, 218 100% 65%)); }
-      button.ghost { border-color: transparent; color: var(--muted); }
-      button.ghost:hover { color: var(--fg); }
+      button.ghost { border-color: transparent; color: var(--c-muted); }
+      button.ghost:hover { color: var(--c-fg); }
       #mem-bar {
         padding: 10px 18px;
         gap: 8px;
-        background: var(--card);
-        border-bottom: 1px solid var(--border);
+        background: var(--c-card);
+        border-bottom: 1px solid var(--c-border);
       }
       #mem-bar .bar-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-      #mem-bar .bar-label { font-size: 11px; font-weight: 600; color: var(--fg); opacity: 0.8; white-space: nowrap; }
+      #mem-bar .bar-label { font-size: 11px; font-weight: 600; color: var(--c-fg); opacity: 0.8; white-space: nowrap; }
       .segmented {
         display: inline-flex;
         gap: 2px;
@@ -216,18 +226,18 @@
         padding: 4px 10px;
         border-radius: 6px;
         font-size: 11.5px;
-        color: var(--muted);
+        color: var(--c-muted);
         background: transparent;
         white-space: nowrap;
       }
-      .segmented button:hover { color: var(--fg); }
+      .segmented button:hover { color: var(--c-fg); }
       .segmented button.on {
-        background: var(--bg);
-        color: var(--fg);
+        background: var(--c-bg);
+        color: var(--c-fg);
         font-weight: 600;
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
       }
-      .mode-desc { font-size: 11px; color: var(--muted); }
+      .mode-desc { font-size: 11px; color: var(--c-muted); }
       #mem-bar-note { font-size: 11px; color: hsl(var(--ring, 218 100% 65%)); }
       #mem-bar #mem-export { flex: none; }
       aside { width: 240px; padding: 8px 0 24px; background: hsl(var(--card, 222 15% 11%) / 0.45); }
@@ -249,15 +259,15 @@
         align-items: center;
         height: 19px;
         padding: 0 8px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 999px;
         font-size: 10px;
-        color: var(--muted);
+        color: var(--c-muted);
         white-space: nowrap;
       }
       .detail-sub { font-size: 11.5px; margin-bottom: 12px; }
-      .group { margin: 18px 0 6px; font-size: 11px; font-weight: 600; color: var(--fg); opacity: 0.72; }
-      .group.warn { color: var(--danger); opacity: 1; }
+      .group { margin: 18px 0 6px; font-size: 11px; font-weight: 600; color: var(--c-fg); opacity: 0.72; }
+      .group.warn { color: var(--c-danger); opacity: 1; }
       .group-toggle {
         display: inline-flex;
         align-items: center;
@@ -268,13 +278,13 @@
         background: none;
         font-size: 11px;
         font-weight: 600;
-        color: var(--fg);
+        color: var(--c-fg);
         opacity: 0.72;
         cursor: pointer;
       }
       .group-toggle:hover { opacity: 1; }
       .group-toggle .chev { font-size: 9px; }
-      .group-toggle.warn { color: var(--danger); }
+      .group-toggle.warn { color: var(--c-danger); }
       .row {
         align-items: flex-start;
         gap: 10px;
@@ -285,7 +295,7 @@
       .row:hover { background: hsl(var(--accent, 221 19% 17%) / 0.35); }
       .row .text { font-size: 13px; line-height: 1.45; }
       .row .meta { font-size: 11px; margin-top: 2px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-      .row .meta.steps { display: block; color: var(--muted); word-break: break-all; }
+      .row .meta.steps { display: block; color: var(--c-muted); word-break: break-all; }
       .row .acts { gap: 3px; padding-top: 1px; }
       .row .acts button:not(.nbtn) {
         width: 24px;
@@ -297,9 +307,9 @@
         border: none;
         border-radius: 6px;
         font-size: 12px;
-        color: var(--muted);
+        color: var(--c-muted);
       }
-      .row .acts button:not(.nbtn):hover { background: var(--accent); color: var(--fg); }
+      .row .acts button:not(.nbtn):hover { background: var(--c-accent); color: var(--c-fg); }
 
       /* ── site memory note row: labelled actions ── */
       .note-foot {
@@ -320,10 +330,10 @@
         min-height: 76px;
         max-height: 280px;
         padding: 8px 10px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 8px;
-        background: var(--bg);
-        color: var(--fg);
+        background: var(--c-bg);
+        color: var(--c-fg);
         font-size: 13px;
         line-height: 1.55;
         resize: vertical;
@@ -332,38 +342,38 @@
       }
       .note-row .editbox .edit-input:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
       .edit-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-      .edit-hint { margin-right: auto; font-size: 11px; color: var(--muted); }
+      .edit-hint { margin-right: auto; font-size: 11px; color: var(--c-muted); }
       .nbtn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         height: 24px;
         padding: 0 8px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 6px;
         background: transparent;
-        color: var(--muted);
+        color: var(--c-muted);
         font-size: 11px;
         line-height: 1;
         white-space: nowrap;
         cursor: pointer;
         transition: background 0.12s, border-color 0.12s, color 0.12s;
       }
-      .nbtn:hover { color: var(--fg); background: var(--accent); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); }
+      .nbtn:hover { color: var(--c-fg); background: var(--c-accent); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); }
       .nbtn:focus-visible { outline: 2px solid hsl(var(--ring, 218 100% 65%) / 0.55); outline-offset: 1px; }
-      .nbtn.active { color: var(--fg); background: var(--accent); border-color: hsl(var(--ring, 218 100% 65%) / 0.5); }
+      .nbtn.active { color: var(--c-fg); background: var(--c-accent); border-color: hsl(var(--ring, 218 100% 65%) / 0.5); }
       .nbtn.is-on { color: hsl(var(--ring, 218 100% 65%)); border-color: hsl(var(--ring, 218 100% 65%) / 0.45); }
       .nbtn.primary { background: hsl(var(--ring, 218 100% 65%)); border-color: transparent; color: #fff; font-weight: 500; }
       .nbtn.primary:hover { filter: brightness(1.06); background: hsl(var(--ring, 218 100% 65%)); color: #fff; }
-      .nbtn.danger:hover { color: var(--danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.45); background: hsl(var(--destructive, 0 70% 62%) / 0.1); }
-      .nbtn.danger-solid { background: var(--danger); border-color: transparent; color: #fff; font-weight: 500; }
-      .nbtn.danger-solid:hover { filter: brightness(1.06); background: var(--danger); color: #fff; }
-      .del-confirm-text { font-size: 11px; color: var(--danger); }
+      .nbtn.danger:hover { color: var(--c-danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.45); background: hsl(var(--destructive, 0 70% 62%) / 0.1); }
+      .nbtn.danger-solid { background: var(--c-danger); border-color: transparent; color: #fff; font-weight: 500; }
+      .nbtn.danger-solid:hover { filter: brightness(1.06); background: var(--c-danger); color: #fff; }
+      .del-confirm-text { font-size: 11px; color: var(--c-danger); }
       .editbox .nbtn { height: 30px; padding: 0 12px; font-size: 12px; }
       .note-row .hist {
         margin: 8px 0 2px;
         padding: 6px 10px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 8px;
         background: hsl(var(--accent, 221 19% 17%) / 0.35);
       }
@@ -376,16 +386,16 @@
         height: 17px;
         padding: 0 6px;
         border-radius: 999px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         font-size: 9.5px;
         font-weight: 500;
         line-height: 1;
-        color: var(--muted);
+        color: var(--c-muted);
         white-space: nowrap;
       }
       .tag.ai { color: hsl(var(--ring, 218 100% 65%)); border-color: hsl(var(--ring, 218 100% 65%) / 0.35); background: hsl(var(--ring, 218 100% 65%) / 0.08); }
-      .tag.user { color: var(--fg); opacity: 0.8; }
-      .tag.bad { color: var(--danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.35); background: hsl(var(--destructive, 0 70% 62%) / 0.08); }
+      .tag.user { color: var(--c-fg); opacity: 0.8; }
+      .tag.bad { color: var(--c-danger); border-color: hsl(var(--destructive, 0 70% 62%) / 0.35); background: hsl(var(--destructive, 0 70% 62%) / 0.08); }
       .tag.muted { opacity: 0.8; }
       .add { margin: 12px 0 6px; }
       .add input { height: 34px; padding: 0 10px; border-radius: 8px; }
@@ -410,26 +420,26 @@
         padding: 0 7px;
         font-size: 11px;
         border: none;
-        color: var(--muted);
+        color: var(--c-muted);
       }
       .view-box {
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 8px;
         padding: 10px 12px;
         margin: 10px 0;
         background: hsl(var(--accent, 221 19% 17%) / 0.3);
       }
-      .run-tip { color: var(--muted); font-size: 10.5px; margin-bottom: 8px; }
+      .run-tip { color: var(--c-muted); font-size: 10.5px; margin-bottom: 8px; }
       .run-head { font-weight: 600; margin-bottom: 6px; }
-      .run-head.bad { color: var(--danger); }
+      .run-head.bad { color: var(--c-danger); }
       .run-out { margin-top: 8px; }
-      .line { font-size: 11px; color: var(--muted); padding: 1px 0; word-break: break-word; }
+      .line { font-size: 11px; color: var(--c-muted); padding: 1px 0; word-break: break-word; }
       .run-step, .re-step { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; flex-wrap: wrap; }
       .run-step input, .re-step input { flex: 1; min-width: 110px; height: 28px; }
-      .re-name-label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+      .re-name-label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--c-muted); margin-bottom: 5px; }
       .re-name-label input { flex: 1; height: 28px; }
-      .re-kind { flex: none; font-size: 10px; color: var(--muted); width: 44px; }
-      .re-warn { color: var(--danger); font-size: 11px; margin: 6px 0; }
+      .re-kind { flex: none; font-size: 10px; color: var(--c-muted); width: 44px; }
+      .re-warn { color: var(--c-danger); font-size: 11px; margin: 6px 0; }
       .run-vals { margin-top: 8px; }
       .re-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
       .re-kind { width: auto; min-width: 44px; white-space: nowrap; }
@@ -437,48 +447,361 @@
       .re-step .re-target { flex: 1 1 220px; }
       .re-step .re-expect { flex: 1 1 160px; }
       /* Shortcut edit: one card per step, fields labelled like the note editor */
-      .re-step.step-card { display: block; margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: hsl(var(--accent, 221 19% 17%) / 0.25); }
+      .re-step.step-card { display: block; margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 10px; background: hsl(var(--accent, 221 19% 17%) / 0.25); }
       .re-step.step-card.bad { border-color: hsl(var(--destructive, 0 70% 62%) / 0.55); }
-      .re-step .step-head { font-size: 12px; font-weight: 600; margin-bottom: 8px; color: var(--fg); }
-      .re-step .step-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--muted); }
+      .re-step .step-head { font-size: 12px; font-weight: 600; margin-bottom: 8px; color: var(--c-fg); }
+      .re-step .step-hint { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--c-muted); }
       .re-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 9px; }
       .re-field:last-child { margin-bottom: 0; }
-      .re-label { font-size: 11px; color: var(--muted); }
+      .re-label { font-size: 11px; color: var(--c-muted); }
       .view-box .re-field input,
       .view-box .re-name {
         width: 100%;
         height: 34px;
         padding: 0 10px;
-        border: 1px solid var(--border);
+        border: 1px solid var(--c-border);
         border-radius: 8px;
-        background: var(--bg);
-        color: var(--fg);
+        background: var(--c-bg);
+        color: var(--c-fg);
         font-size: 12.5px;
       }
       .view-box .re-field input:focus,
       .view-box .re-name:focus { outline: none; border-color: hsl(var(--ring, 218 100% 65%)); }
       .re-step.step-card .re-field input { flex: 0 0 auto; height: 34px; }
+
+      /* ── polished pass: unified surfaces, spacing and controls ── */
+      body { font-size: 12.5px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+      header {
+        position: relative;
+        gap: 8px;
+        padding: 10px 14px;
+        background: var(--c-bg);
+        border-bottom: 1px solid var(--c-border);
+        flex-wrap: nowrap;
+      }
+      .search-box { position: relative; flex: 1 1 auto; max-width: none; min-width: 0; display: flex; align-items: center; }
+      .search-icon { position: absolute; left: 10px; width: 14px; height: 14px; color: var(--c-muted); pointer-events: none; }
+      .search-box #search {
+        width: 100%;
+        max-width: none;
+        height: 32px;
+        padding: 0 30px 0 30px;
+        border: 1px solid var(--c-border);
+        border-radius: 9px;
+        background: var(--c-surface);
+        font-size: 12.5px;
+        transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+      }
+      .search-box #search::placeholder { color: var(--c-muted); }
+      .search-box #search:focus { outline: none; border-color: var(--c-ring); background: var(--c-bg); box-shadow: 0 0 0 3px var(--c-ring-soft); }
+      .search-box #search::-webkit-search-cancel-button { display: none; }
+      .search-clear {
+        position: absolute;
+        right: 6px;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--c-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .search-clear:hover { background: var(--c-accent); color: var(--c-fg); }
+      .search-clear[hidden] { display: none; }
+      .hbtn {
+        position: relative;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--c-muted);
+        cursor: pointer;
+        transition: background 0.12s, color 0.12s;
+      }
+      .hbtn svg { width: 15px; height: 15px; flex: none; }
+      .hbtn:hover { background: var(--c-accent); color: var(--c-fg); }
+      .hbtn:focus-visible { outline: 2px solid var(--c-ring-soft); outline-offset: 1px; }
+      #toast {
+        position: fixed;
+        left: 50%;
+        top: 62px;
+        transform: translate(-50%, -6px);
+        z-index: 90;
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: var(--c-fg);
+        color: var(--c-bg);
+        font-size: 12px;
+        font-weight: 500;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease, transform 0.18s ease;
+        max-width: 80%;
+        text-align: center;
+      }
+      #toast.show { opacity: 1; transform: translate(-50%, 0); }
+      #toast[hidden] { display: none; }
+
+      aside { width: 224px; padding: 8px 0 24px; background: var(--c-surface); border-right: 1px solid var(--c-border); }
+      .site-filter { margin: 6px 10px 2px; padding: 3px; border-radius: 9px; background: var(--c-accent); display: flex; gap: 2px; }
+      .site-filter button {
+        flex: 1;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--c-muted);
+        padding: 5px 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .site-filter button:hover { color: var(--c-fg); }
+      .site-filter button.on { background: var(--c-bg); color: var(--c-fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--c-hairline); }
+      .sec { padding: 12px 16px 5px; font-size: 10.5px; font-weight: 650; letter-spacing: 0.04em; color: var(--c-muted); }
+      aside .item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: calc(100% - 16px);
+        margin: 1px 8px;
+        padding: 8px 9px;
+        border: 0;
+        border-radius: 9px;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.12s;
+      }
+      aside .item:hover { background: var(--c-accent); }
+      aside .item.on { background: var(--c-bg); box-shadow: 0 0 0 1px var(--c-border), 0 1px 2px rgba(0, 0, 0, 0.05); }
+      .site-av {
+        flex: none;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--c-accent);
+        color: var(--c-fg);
+        font-size: 12px;
+        font-weight: 650;
+        text-transform: uppercase;
+      }
+      aside .item.on .site-av { background: var(--c-ring); color: var(--c-bg); }
+      .item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+      aside .item .t { display: block; font-size: 12.5px; font-weight: 550; color: var(--c-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      aside .item .s { display: block; font-size: 10.5px; color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      aside .item.dim .t { color: var(--c-muted); }
+      aside .item-add .site-av { background: transparent; border: 1px dashed var(--c-border); color: var(--c-muted); }
+      aside .item-add .t { color: var(--c-muted); font-weight: 500; }
+      aside .item-add:hover .t { color: var(--c-fg); }
+
+      #detail { padding: 18px 22px 56px; }
+      .detail-head { align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
+      .detail-head h2 { font-size: 18px; font-weight: 650; letter-spacing: -0.01em; margin: 0; }
+      .detail-head .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 21px;
+        padding: 0 8px;
+        border: 1px solid var(--c-border);
+        border-radius: 999px;
+        background: var(--c-surface);
+        color: var(--c-muted);
+        font-size: 10.5px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .detail-head .badge.origin { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+      .detail-head .badge.ok { color: var(--c-ok); border-color: color-mix(in srgb, var(--c-ok) 30%, var(--c-border)); background: color-mix(in srgb, var(--c-ok) 8%, transparent); }
+      .detail-head .badge.off { color: var(--c-muted); }
+      .detail-head .badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+      .detail-head .spacer { flex: 1; }
+      .detail-sub { font-size: 11.5px; color: var(--c-muted); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+      .group { margin: 22px 0 8px; font-size: 11.5px; font-weight: 650; letter-spacing: 0.02em; color: var(--c-fg); opacity: 0.72; }
+      .sec-head { display: flex; align-items: center; gap: 7px; margin: 22px 0 8px; min-width: 0; }
+      .sec-head .group-toggle { margin: 0; }
+      .sec-title { font-size: 11.5px; font-weight: 650; letter-spacing: 0.02em; color: var(--c-fg); opacity: 0.72; }
+      .sec-head .count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: var(--c-accent);
+        color: var(--c-muted);
+        font-size: 10.5px;
+        font-weight: 600;
+        line-height: 1;
+      }
+      .group.warn { color: var(--c-danger); opacity: 0.9; }
+      .group-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin: 22px 0 8px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        font-size: 11.5px;
+        font-weight: 650;
+        letter-spacing: 0.02em;
+        color: var(--c-fg);
+        opacity: 0.72;
+        cursor: pointer;
+      }
+      .group-toggle:hover { opacity: 1; }
+      .group-toggle .chev { display: inline-block; font-size: 13px; line-height: 1; transition: transform 0.12s; }
+      .group-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+      .group-toggle.warn { color: var(--c-danger); }
+      .hint { font-size: 11px; line-height: 1.55; color: var(--c-muted); margin: 4px 0 10px; }
+      .empty { font-size: 12px; color: var(--c-muted); padding: 22px 8px; text-align: center; }
+      .banner { padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--c-danger) 30%, transparent); background: color-mix(in srgb, var(--c-danger) 8%, transparent); color: var(--c-danger); font-size: 11.5px; margin-bottom: 12px; }
+
+      .row { gap: 10px; padding: 9px 10px; border-bottom: 1px solid var(--c-hairline); border-radius: 10px; }
+      .row:hover { background: var(--c-surface); }
+      .row .text { font-size: 13px; line-height: 1.55; color: var(--c-fg); }
+      .row .meta { font-size: 11px; color: var(--c-muted); margin-top: 3px; }
+      .row .meta.bad { color: var(--c-danger); }
+      .row .meta.steps { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--c-muted); word-break: break-all; margin-top: 4px; }
+      .row.note-row, .row.recipe-row {
+        margin: 8px 0;
+        padding: 12px 14px;
+        border: 1px solid var(--c-border);
+        border-bottom: 1px solid var(--c-border);
+        border-radius: 12px;
+        background: var(--c-surface);
+        transition: background 0.12s, border-color 0.12s;
+      }
+      .row.note-row:hover, .row.recipe-row:hover { background: var(--c-surface-2); }
+      .note-foot { margin-top: 10px; align-items: center; gap: 8px; }
+      .note-acts { gap: 6px; }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 19px;
+        padding: 0 7px;
+        border-radius: 999px;
+        border: 1px solid transparent;
+        background: var(--c-accent);
+        color: var(--c-muted);
+        font-size: 10px;
+        font-weight: 550;
+        letter-spacing: 0.01em;
+        line-height: 1;
+      }
+      .tag.ai { color: var(--c-ring); background: color-mix(in srgb, var(--c-ring) 8%, transparent); border-color: color-mix(in srgb, var(--c-ring) 20%, transparent); }
+      .tag.user { color: var(--c-fg); background: var(--c-accent); }
+      .tag.bad { color: var(--c-danger); background: color-mix(in srgb, var(--c-danger) 8%, transparent); border-color: color-mix(in srgb, var(--c-danger) 22%, transparent); }
+      .tag.muted { opacity: 0.7; }
+      .nbtn {
+        height: 26px;
+        padding: 0 9px;
+        border: 1px solid var(--c-border);
+        border-radius: 7px;
+        background: var(--c-bg);
+        color: var(--c-muted);
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      .nbtn:hover { color: var(--c-fg); background: var(--c-accent); border-color: var(--c-border); }
+      .nbtn:focus-visible { outline: 2px solid var(--c-ring-soft); outline-offset: 1px; }
+      .nbtn.active { color: var(--c-fg); background: var(--c-accent); border-color: var(--c-ring); }
+      .nbtn.is-on { color: var(--c-ring); border-color: color-mix(in srgb, var(--c-ring) 35%, var(--c-border)); }
+      .nbtn.primary { background: var(--c-ring); border-color: var(--c-ring); color: var(--c-bg); font-weight: 600; }
+      .nbtn.primary:hover { background: var(--c-ring); color: var(--c-bg); filter: brightness(1.05); }
+      .nbtn.danger:hover { color: var(--c-danger); border-color: color-mix(in srgb, var(--c-danger) 40%, var(--c-border)); background: color-mix(in srgb, var(--c-danger) 8%, transparent); }
+      .nbtn.danger-solid { background: var(--c-danger); border-color: var(--c-danger); color: #fff; font-weight: 600; }
+      .nbtn.danger-solid:hover { background: var(--c-danger); color: #fff; filter: brightness(1.05); }
+
+      .page-row { padding: 7px 8px; border-radius: 8px; }
+      .page-row .text { font-size: 12.5px; }
+      .page-row .meta { font-size: 10.5px; }
+      .row .acts .open-btn, .page-row .open-btn { border: 0; background: transparent; color: var(--c-muted); font-size: 11.5px; padding: 2px 6px; border-radius: 6px; }
+      .row .acts .open-btn:hover, .page-row .open-btn:hover { background: var(--c-accent); color: var(--c-fg); }
+
+      .run {
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        border: 1px solid color-mix(in srgb, var(--c-danger) 24%, var(--c-border));
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--c-danger) 4%, var(--c-bg));
+      }
+      .run .where { font-size: 12px; font-weight: 550; color: var(--c-fg); }
+      .run .meta { font-size: 10.5px; color: var(--c-muted); margin-top: 2px; }
+
+      .view-box { border: 1px solid var(--c-border); border-radius: 12px; padding: 12px 14px; background: var(--c-surface); }
+      .re-step.step-card { border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-bg); padding: 11px 12px; }
+      .re-step.step-card.bad { border-color: color-mix(in srgb, var(--c-danger) 45%, var(--c-border)); }
+      .re-step .step-head { font-size: 12px; font-weight: 600; color: var(--c-fg); }
+      .re-step .step-hint { color: var(--c-muted); }
+      .re-label { font-size: 11px; color: var(--c-muted); }
+      .view-box .re-field input,
+      .view-box .re-name,
+      .note-row .editbox .edit-input {
+        border: 1px solid var(--c-border);
+        border-radius: 8px;
+        background: var(--c-bg);
+        color: var(--c-fg);
+        font-size: 12.5px;
+      }
+      .view-box .re-field input:focus,
+      .view-box .re-name:focus,
+      .note-row .editbox .edit-input:focus { outline: none; border-color: var(--c-ring); box-shadow: 0 0 0 3px var(--c-ring-soft); }
+      .edit-hint { font-size: 11px; color: var(--c-muted); }
+      .hist { border: 1px solid var(--c-border); border-radius: 10px; background: var(--c-bg); padding: 8px 10px; }
+      .hist-row { font-size: 11px; }
+      .hist-row .when { color: var(--c-muted); }
+      .hist-row .t { color: var(--c-fg); opacity: 0.8; }
+      .re-actions { margin-top: 12px; gap: 8px; }
+      .run-step { font-size: 12px; padding: 4px 0; }
+      .run-step .re-kind { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; min-width: 20px; border-radius: 50%; background: var(--c-accent); color: var(--c-muted); font-size: 10.5px; font-weight: 600; }
+      .run-step.bad .re-kind { background: var(--c-danger); color: #fff; }
+      .run-head { font-size: 12px; }
+      .run-out { border-top: 1px solid var(--c-hairline); padding-top: 8px; }
+      .line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--c-muted); }
+      .run-val, .run-file, .re-name, .re-target, .re-value, .re-expect { border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-bg); }
+      .re-name-label { font-size: 11px; color: var(--c-muted); }
+      .re-warn { color: var(--c-danger); font-size: 11.5px; }
+      @media (max-width: 460px) {
+        aside { width: 178px; }
+        #detail { padding: 14px 14px 40px; }
+      }
     </style>
   </head>
   <body>
     <header>
-      <div class="brand">
-        <h1>全部网站</h1>
-        <span class="sub">AI 在浏览器里记住的事、快捷操作和高级规则</span>
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.2-3.2"></path></svg>
+        <input id="search" type="search" placeholder="搜索网站、记忆或快捷操作…" autocomplete="off" spellcheck="false" />
+        <button id="search-clear" type="button" class="search-clear" title="清空搜索" aria-label="清空搜索" hidden>×</button>
       </div>
-      <div class="spacer"></div>
-      <input id="search" type="search" placeholder="搜索网站、记忆或快捷操作…" autocomplete="off" spellcheck="false" />
-      <button id="refresh" type="button" class="ghost">刷新</button>
+      <button id="mem-export" type="button" class="hbtn" title="导出 · 复制全部站点数据为 JSON" aria-label="导出">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
+      </button>
+      <button id="refresh" type="button" class="hbtn" title="刷新 · 重新加载数据" aria-label="刷新">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"></path><path d="M21 3v6h-6"></path></svg>
+      </button>
     </header>
-    <div id="mem-bar">
-      <div class="bar-main">
-        <span class="bar-label">规则</span>
-        <span class="mode-desc">收藏的网站：AI 操作成功后会自动记住有用的事实和操作；没收藏的网站：每次像第一次来，不读不写也不做采集。</span>
-        <span id="mem-bar-note"></span>
-      </div>
-      <span class="spacer"></span>
-      <button id="mem-export" type="button" class="ghost" title="把所有网站的记忆和快捷操作复制为 JSON">导出</button>
-    </div>
+    <div id="toast" hidden></div>
     <main>
       <aside id="side"></aside>
       <section id="detail"></section>
@@ -513,6 +836,11 @@
           return String(s == null ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        function secHead(title, count, tip) {
+          return '<div class="sec-head"><span class="sec-title" title="' + esc(tip) + '">' + esc(title) + '</span>' +
+            '<span class="count">' + esc(String(count)) + '</span></div>';
         }
 
         function whenLabel(ts) {
@@ -566,7 +894,16 @@
 
         function siteMatches(site) {
           if (matches(site.site) || matches(site.origin)) return true;
-          return site.notes.some(function (n) { return matches(n.text); });
+          if (site.notes.some(function (n) { return matches(n.text); })) return true;
+          // The search box promises 快捷操作 too: match the shortcut name and
+          // its readable steps, not just the notes.
+          if ((site.recipes || []).some(function (r) {
+            if (matches(r.name)) return true;
+            return (r.steps || []).some(function (st) {
+              return matches(recipeStepLabel(st)) || matches(st.target);
+            });
+          })) return true;
+          return (site.collections || []).some(function (c) { return matches(c.name); });
         }
 
         function workflowMatches(wf) {
@@ -596,16 +933,17 @@
             if (filter === 'unfav') return s.siteEnabled === false;
             return true;
           });
-          var heading = filter === 'fav' ? '收藏的网站' : filter === 'unfav' ? '未收藏的网站' : '全部网站';
+          var heading = filter === 'fav' ? '收藏的网站' : filter === 'unfav' ? '未收藏的网站' : '全部站点';
           html += '<div class="sec">' + heading + ' · ' + sites.length + '</div>';
           if (!sites.length) {
-            html += '<div class="empty">' +
-              (filter === 'fav'
+            var emptyText = state.query.trim()
+              ? '没有匹配的网站——换个关键词试试'
+              : filter === 'fav'
                 ? '还没有收藏的网站——在浏览器地址栏点 ★ 收藏后，这里会列出它'
                 : filter === 'unfav'
                   ? '没有未收藏但有旧数据的网站'
-                  : '还没有记录——收藏网站并在上面让 AI 做事后，会自动出现在这里') +
-            '</div>';
+                  : '还没有记录——收藏网站并在上面让 AI 做事后，会自动出现在这里';
+            html += '<div class="empty">' + emptyText + '</div>';
           }
           for (var i = 0; i < sites.length; i++) {
             var s = sites[i];
@@ -625,26 +963,34 @@
               : s.siteEnabled !== false
                 ? '已收藏 · 还没有记录'
                 : '还没有内容';
+            var siteLabel = s.site || s.origin || '';
+            var siteAv = (String(siteLabel).replace(/^https?:\/\//i, '').charAt(0) || '?').toUpperCase();
             html +=
               '<button class="item' + (on ? ' on' : '') + (s.siteEnabled === false ? ' dim' : '') + '" data-site="' + esc(s.origin) + '">' +
-                '<span class="t">' + esc(s.site || s.origin) + '</span>' +
-                '<span class="s">' + esc(siteSub) + '</span>' +
+                '<span class="site-av">' + esc(siteAv) + '</span>' +
+                '<span class="item-main">' +
+                  '<span class="t">' + esc(siteLabel) + '</span>' +
+                  '<span class="s">' + esc(siteSub) + '</span>' +
+                '</span>' +
               '</button>';
           }
           var wfs = state.overview.workflows.filter(workflowMatches);
-          html += '<div class="sec">跨站流程（高级）· ' + wfs.length + '</div>';
+          html += '<div class="sec">跨站流程 · ' + wfs.length + '</div>';
           if (!wfs.length) html += '<div class="empty">没有匹配的跨站流程</div>';
           for (var j = 0; j < wfs.length; j++) {
             var w = wfs[j];
             var onw = state.sel && state.sel.kind === 'workflow' && state.sel.id === w.id;
             html +=
               '<button class="item' + (onw ? ' on' : '') + '" data-wf="' + esc(w.id) + '">' +
-                '<span class="t">' + esc(w.name) + '</span>' +
-                '<span class="s">' + w.steps.length + ' 步 · 用过 ' + w.uses + ' 次' +
-                  (w.lastError ? ' · 上次失败' : '') + '</span>' +
+                '<span class="site-av">⇄</span>' +
+                '<span class="item-main">' +
+                  '<span class="t">' + esc(w.name) + '</span>' +
+                  '<span class="s">' + w.steps.length + ' 步 · 用过 ' + w.uses + ' 次' +
+                    (w.lastError ? ' · 上次失败' : '') + '</span>' +
+                '</span>' +
               '</button>';
           }
-          html += '<button class="item" data-new-wf="1" style="color:hsl(var(--ring, 218 100% 65%))"><span class="t">＋ 新建跨站流程</span></button>';
+          html += '<button class="item item-add" data-new-wf="1"><span class="site-av">＋</span><span class="item-main"><span class="t">新建跨站流程</span></span></button>';
           side.innerHTML = html;
         }
 
@@ -969,26 +1315,26 @@
           var groups = noteGroups(site);
           var html = '';
           html += '<div class="detail-head"><h2>' + esc(site.site || site.origin) + '</h2>' +
-            '<span class="badge">' + esc(site.origin) + '</span>' +
+            '<span class="badge origin">' + esc(site.origin) + '</span>' +
+            '<span class="spacer"></span>' +
             (site.siteEnabled === false
-              ? '<span class="badge">未收藏 · 暂不生效</span>'
-              : '<span class="badge">已收藏 · 自动记忆开启</span>') +
+              ? '<span class="badge off">未收藏 · 暂不生效</span>'
+              : '<span class="badge ok"><span class="dot"></span>已收藏 · 自动记忆开启</span>') +
             '</div>';
-          html += '<div class="detail-sub">' +
-            (site.siteEnabled === false
-              ? '这个网站还没收藏：AI 不会读取或继续记录它的记忆；重新收藏后恢复。' +
-                '<button type="button" data-fav-site="1">★ 收藏这个网站</button>'
-              : 'AI 打开本站时会先带上与当前页面最相关的几条记忆；这是记忆，不是页面实时状态。') +
-            '</div>';
+          if (site.siteEnabled === false) {
+            html += '<div class="detail-sub">这个网站还没收藏：AI 不会读取或继续记录它的记忆；重新收藏后恢复。' +
+              '<button type="button" class="nbtn" data-fav-site="1">★ 收藏这个网站</button></div>';
+          }
           if (state.error) html += '<div class="banner">' + esc(state.error) + '</div>';
 
           // Pages known for this site (visited / recorded — not a crawl).
           // Collapsed by default: ten rows push the site's memory below the fold.
           var pages = site.pages || [];
           if (pages.length) {
-            html += '<button type="button" class="group-toggle" data-pages-toggle="1" aria-expanded="' +
-              (state.pagesOpen ? 'true' : 'false') + '">🔗 去过的页面 · ' + pages.length +
-              ' <span class="chev">' + (state.pagesOpen ? '▾' : '▸') + '</span></button>';
+            html += '<div class="sec-head">' +
+              '<button type="button" class="group-toggle" data-pages-toggle="1" aria-expanded="' +
+              (state.pagesOpen ? 'true' : 'false') + '" title="这个站点上打开或记录过的页面（不是整站爬取）；展开可查看页面地址和来源，并在浏览器里打开">页面记录 <span class="count">' + pages.length +
+              '</span> <span class="chev">›</span></button></div>';
             if (state.pagesOpen) {
               var shownPages = pages.slice(0, 10);
               for (var pi = 0; pi < shownPages.length; pi++) {
@@ -1019,15 +1365,16 @@
             for (var i = 0; i < groups.suspect.length; i++) html += noteRow(groups.suspect[i], 'suspect');
           }
           if (groups.confirmed.length) {
-            html += '<div class="group">这个网站的记忆 · ' + groups.confirmed.length + '</div>';
+            html += secHead('记忆', groups.confirmed.length,
+              'AI 在本站记住的事实和注意事项；打开相关页面时会按相关度自动带进提示词。这是经验，不是页面实时状态。');
             for (var k = 0; k < groups.confirmed.length; k++) html += noteRow(groups.confirmed[k], 'confirmed');
           }
           if (!site.notes.length) html += '<div class="empty">还没有记忆。AI 在保存的网站操作成功后会自动记下有用的事实。</div>';
 
           var recs = site.recipes || [];
           if (recs.length) {
-            html += '<div class="group">⚡ 快捷操作 · ' + recs.length + '</div>';
-            html += '<div class="hint">同一个操作在本站成功做完两次会自动存成快捷操作；点「运行」会先列出步骤，确认后才真的执行（作用于当前浏览器标签）。</div>';
+            html += secHead('快捷操作', recs.length,
+              '同一套多步操作在本站成功做完两次后自动保存；点「运行」会先列出步骤，确认后在右侧拆分标签里执行。');
             for (var ri = 0; ri < recs.length; ri++) {
               var rec = recs[ri];
               var recSteps = (rec.steps || []).map(recipeStepLabel).filter(Boolean).join(' → ');
@@ -1063,8 +1410,8 @@
 
           var cols = site.collections || [];
           if (cols.length) {
-            html += '<div class="group">🧲 快捷读取（高级）· ' + cols.length + '</div>';
-            html += '<div class="hint">点 ▶ 真实打开页面，只返回字段（不调用模型），作用于当前浏览器标签。</div>';
+            html += secHead('快捷读取', cols.length,
+              '固定页面、固定字段的读取配方；运行会真实打开页面，只取指定字段，不调用模型，作用于当前浏览器标签。');
             for (var ci = 0; ci < cols.length; ci++) {
               var col = cols[ci];
               var keys = col.list.fields.map(function (f) { return f.key; }).join('/');
@@ -1073,9 +1420,9 @@
               html += '<div class="row">' +
                 '<div class="main"><div class="text">' + esc(col.name) + '</div>' +
                 '<div class="meta">列表取 ' + esc(keys) + esc(dkeys) + ' · 用过 ' + col.uses + ' 次' + state2 + '</div></div>' +
-                '<div class="acts">' +
-                  '<button data-collect-run="' + esc(col.id) + '" title="运行快捷读取：真实打开页面，只返回字段（不调用模型）">▶</button>' +
-                  '<button data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">✕</button>' +
+                '<div class="acts note-acts">' +
+                  '<button type="button" class="nbtn" data-collect-run="' + esc(col.id) + '" title="真实打开页面，只返回字段（不调用模型）">运行</button>' +
+                  '<button type="button" class="nbtn danger" data-collect-del="' + esc(col.id) + '" title="删除这条快捷读取">删除</button>' +
                 '</div></div>';
             }
           }
@@ -1084,11 +1431,11 @@
           // Folded by default so the site's memory and shortcuts stay on top.
           var fails = site.runs.filter(function (r) { return !r.ok; }).slice(0, 5);
           if (fails.length) {
-            html += '<button type="button" class="group-toggle warn" data-runs-toggle="1" aria-expanded="' +
-              (state.runsOpen ? 'true' : 'false') + '">⚠ 没成功的操作 · ' + fails.length +
-              ' <span class="chev">' + (state.runsOpen ? '▾' : '▸') + '</span></button>';
+            html += '<div class="sec-head">' +
+              '<button type="button" class="group-toggle warn" data-runs-toggle="1" aria-expanded="' +
+              (state.runsOpen ? 'true' : 'false') + '" title="AI 尝试操作但没成功的记录，只用于排查问题：不会被当成快捷操作复用，也不会进入 AI 的提示词">失败记录 <span class="count">' + fails.length +
+              '</span> <span class="chev">›</span></button></div>';
             if (state.runsOpen) {
-              html += '<div class="hint">这些是 AI 尝试操作时没成功的记录，只用来排查问题：不会被当成快捷操作复用，也不会进入 AI 的提示词。</div>';
               for (var f = 0; f < fails.length; f++) {
                 var run = fails[f];
                 var used = (run.injected || []).map(function (id) {
@@ -1836,7 +2183,28 @@
           else if (el.classList.contains('recipe')) step.recipe = el.value;
         });
 
-        var memBar = document.getElementById('mem-bar');
+        var toastTimer = null;
+        var toastHideTimer = null;
+        function showToast(text) {
+          var t = document.getElementById('toast');
+          if (!t) return;
+          t.textContent = text;
+          t.hidden = false;
+          // Force a reflow and add the class synchronously: rAF can be
+          // throttled while the panel is unfocused, which left the toast
+          // transparent and invisible.
+          t.classList.remove('show');
+          void t.offsetWidth;
+          t.classList.add('show');
+          clearTimeout(toastTimer);
+          clearTimeout(toastHideTimer);
+          toastTimer = setTimeout(function () {
+            t.classList.remove('show');
+            toastHideTimer = setTimeout(function () {
+              if (!t.classList.contains('show')) t.hidden = true;
+            }, 220);
+          }, 2600);
+        }
         function exportExperience() {
           req('sites.export').then(function (r) {
             var text = (r && r.json) || '';
@@ -1849,12 +2217,22 @@
             var ok = false;
             try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
             document.body.removeChild(ta);
-            if (!ok && navigator.clipboard) {
-              try { navigator.clipboard.writeText(text); ok = true; } catch (err) { /* ignore */ }
+            if (ok) {
+              showToast('已复制到剪贴板');
+              return;
             }
-            var note = document.getElementById('mem-bar-note');
-            if (note) note.textContent = ok ? '已复制到剪贴板' : '复制失败，可稍后重试';
-          }).catch(fail);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(
+                function () { showToast('已复制到剪贴板'); },
+                function () { showToast('复制失败，可稍后重试'); },
+              );
+              return;
+            }
+            showToast('复制失败，可稍后重试');
+          }).catch(function (err) {
+            var msg = err && err.message ? err.message : '请稍后重试';
+            showToast('导出失败：' + msg);
+          });
         }
         detail.addEventListener('keydown', function (e) {
           var el = e.target;
@@ -1885,14 +2263,27 @@
           }
         });
 
-        memBar.addEventListener('click', function (e) {
-          if (e.target.closest && e.target.closest('#mem-export')) exportExperience();
-        });
+        document.getElementById('mem-export').addEventListener('click', exportExperience);
 
+        var searchClear = document.getElementById('search-clear');
+        function syncSearchClear() {
+          if (searchClear) searchClear.hidden = !search.value;
+        }
         search.addEventListener('input', function () {
           state.query = search.value;
+          syncSearchClear();
           render();
         });
+        if (searchClear) {
+          searchClear.addEventListener('click', function () {
+            search.value = '';
+            state.query = '';
+            syncSearchClear();
+            render();
+            search.focus();
+          });
+        }
+        syncSearchClear();
         document.getElementById('refresh').addEventListener('click', function () {
           state.error = '';
           refresh();

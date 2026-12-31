@@ -1962,7 +1962,7 @@ function memoryLearningHint(
   memoryNudged.add(key);
   return (
     '\n\n（本站已收藏：如果这次操作里有一条下次能省事、可验证的事实——入口在哪、字段叫什么、操作后页面怎么变——' +
-    '可以用 browser_site_memory 记一条，AI 会自动记住（用户可在「全部网站」里撤销）；判断性的规矩不要自己写。）'
+    '可以用 browser_site_memory 记一条，AI 会自动记住（用户可在「站点记忆」里撤销）；判断性的规矩不要自己写。）'
   );
 }
 
@@ -6340,7 +6340,7 @@ async function handleTool(
           const note = added.note;
           pushSiteNotice(ctx, { kind: 'note', site, text: note.text, targetId: note.id });
           telemetry.browser = { ...(telemetry.browser ?? {}), site };
-          return `已记住（${site}）：${note.text}。用户可在「全部网站」里查看、修改或撤销。`;
+          return `已记住（${site}）：${note.text}。用户可在「站点记忆」里查看、修改或撤销。`;
         }
         if (action === 'update') {
           const id = String(params.id ?? '').trim();
@@ -6417,7 +6417,7 @@ async function handleTool(
             normalizeWorkflowSteps(params.steps),
             'agent',
           );
-          return `已保存工作流「${workflow.name}」（${workflow.steps.length} 步）。用户可以在记忆中心里核对和修改。`;
+          return `已保存工作流「${workflow.name}」（${workflow.steps.length} 步）。用户可以在站点记忆里核对和修改。`;
         }
         if (action === 'update') {
           const workflow = await updateWorkflow(
